@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "energy_tracker"
 NAME = "Energy Tracker"
-VERSION = "0.6.3"
+VERSION = "0.7.0"
 
 STORAGE_KEY = f"{DOMAIN}.data"
 STORAGE_VERSION = 4
@@ -17,6 +17,15 @@ STATIC_URL = f"/{DOMAIN}_static"
 CONF_SHOW_PANEL = "show_panel"
 CONF_PANEL_TITLE = "panel_title"
 CONF_AI_TASK_ENTITY = "ai_task_entity"
+CONF_REMINDER_ENABLED = "reminder_enabled"
+CONF_REMINDER_DAYS = "reminder_days"
+CONF_REMINDER_REPEAT = "reminder_repeat_days"
+CONF_REMINDER_TIME = "reminder_time"
+CONF_NOTIFY_TARGET = "notify_target"
+DEFAULT_REMINDER_DAYS = 8
+DEFAULT_REMINDER_REPEAT = 3
+DEFAULT_REMINDER_TIME = "18:00:00"
+DATA_REMINDER = "energy_tracker_reminder"
 
 METER_TYPES = ["electricity", "gas", "water", "heat", "oil", "other"]
 PROFILES = ["auto", "flat", "heating", "electricity"]

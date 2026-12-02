@@ -13,7 +13,8 @@ Die Idee stammt von der iOS-App „Energy Tracker“. Das hier ist eine eigenst�
 - **Energie-Dashboard**: Pro Zähler schreibt die Integration eine Statistik (Verbrauch und, mit Vertrag, Kosten), die du im Energie-Dashboard von Home Assistant auswählen kannst (siehe [Energie-Dashboard](#energie-dashboard)).
 - **Import aus der iOS-App „Energy Tracker“**: Die CSV-Exporte der App lassen sich direkt hochladen, mit Vorschau vor dem Import (siehe [Daten aus der iOS-App Energy Tracker übernehmen](#daten-aus-der-ios-app-energy-tracker-übernehmen)).
 - **CSV-Export**: Zählerstände eines Zählers, aller Zähler oder die gerade angezeigte Auswertung (siehe [CSV-Export](#csv-export)).
-- **Zählerstand per Foto**: Zähler fotografieren, die Integration liest Zählernummer und Zählerstand aus dem Bild und ordnet das Foto über die Zählernummer automatisch dem richtigen Zähler zu (siehe [Zählerstand per Foto](#zählerstand-per-foto)).
+- **Zählerstände per Foto**: ein oder mehrere Fotos auf einmal (Kamera oder Mediathek). Die Integration liest Zählernummer, Zählerstand und Aufnahmedatum und ordnet jedes Foto über die Zählernummer automatisch dem richtigen Zähler zu. Vor dem Speichern prüfst du alles in einer Übersicht (siehe [Zählerstände per Foto](#zählerstände-per-foto)).
+- **Ablese-Erinnerung**: täglicher Hinweis (und optional Push aufs Handy), wenn ein Zähler länger nicht abgelesen wurde, plus `binary_sensor` „Ablesung fällig“ für eigene Automationen (siehe [Erinnerung einrichten](#erinnerung-einrichten)).
 - **Auswertung** mit der Auflösung **Tag / Woche / Monat / Jahr** und freier Navigation durch die Zeiträume.
   - **Verbrauchsdiagramm** (Balken) und **kumulierter Verlauf** (Linie)
   - **Vergleichsdiagramme**: Vorperiode (z. B. Vormonat) oder Vorjahreszeitraum
@@ -42,6 +43,7 @@ Die Idee stammt von der iOS-App „Energy Tracker“. Das hier ist eine eigenst�
 | Prognose Kosten Abrechnungszeitraum | aktuelles Abrechnungsjahr; nur wenn ein Tarif im Zeitraum liegt |
 | Erwartete Erstattung (+) / Nachzahlung (−) | aktuelles Abrechnungsjahr; Attribute u. a. `billing_year`, Zählerstände, Abschläge, empfohlener Abschlag |
 | Letzte Abrechnung (Erstattung + / Nachzahlung −) | Ergebnis der zuletzt erfassten Abrechnung; Attribute: Zeitraum, Abweichung zur eigenen Berechnung |
+| Ablesung fällig (`binary_sensor`) | an, wenn die letzte Ablesung älter ist als die eingestellte Anzahl Tage; Attribute `days_since_last_reading`, `last_reading` |
 
 Kosten-Attribute haben zusätzlich `cost_coverage`: der Anteil der Tage (in %), für die ein Tarif erfasst ist. Unter 100 sind die Kosten unvollständig.
 
@@ -174,15 +176,25 @@ In der **Auswertung** gibt es zusätzlich die Auflösung **Abrechnungsjahr**: di
 
 Das Textfeld an derselben Stelle nimmt dieselben Formate an und läuft durch dieselbe Vorschau. Importiert wird dabei in den oben gewählten Zähler.
 
-### Zählerstand per Foto
+### Zählerstände per Foto
 
-In der Übersicht und unter „Zählerstände“ gibt es den Knopf **Zählerstand per Foto**. Auf dem Handy öffnet er direkt die Kamera, am PC die Dateiauswahl.
+In der Übersicht und unter „Zählerstände“ gibt es den Knopf **Fotos hinzufügen**. Auf dem Handy kannst du damit die Kamera öffnen **oder** Fotos aus der Mediathek wählen, auch mehrere auf einmal. Am PC öffnet sich die Dateiauswahl.
 
 1. Zähler so fotografieren, dass **Zählerstand und Zählernummer** lesbar sind.
-2. Die Integration erkennt beides und sucht den Zähler mit dieser Nummer. Leerzeichen, Bindestriche und Groß-/Kleinschreibung spielen keine Rolle. Ist nur ein Teil der Nummer zu sehen oder ein Zeichen falsch gelesen, wird der ähnlichste Zähler vorgeschlagen und als „bitte prüfen“ markiert.
-3. Im Dialog stehen der zugeordnete Zähler, der erkannte Wert und der letzte Zählerstand zum Vergleich. Du kannst alles korrigieren und speicherst erst dann. Es wird nie ungefragt gespeichert.
-   Beim Speichern wandert das Foto ins **Fotoarchiv** (siehe unten). Brichst du ab, wird es wieder gelöscht.
-4. Passt die Nummer zu keinem Zähler, wählst du den Zähler aus und kannst die erkannte Nummer gleich bei ihm hinterlegen. Ab dann klappt die Zuordnung automatisch.
+2. Die Fotos werden nacheinander ausgewertet; der Fortschritt steht oben („Foto 3 von 5 wird ausgewertet“). Pro Foto:
+   - Das **Datum** kommt aus dem Aufnahmedatum (EXIF), sonst aus dem Dateidatum, sonst ist es heute. Es wird vor dem Verkleinern gelesen, weil das Verkleinern die EXIF-Daten entfernt.
+   - Das Foto wird verkleinert (längste Seite 1600 Pixel, JPEG) und einzeln an die KI geschickt (AI Task, eine Anfrage pro Foto). Sie liest **Zählernummer und Stand**.
+   - Der **Zähler** wird über die Zählernummer zugeordnet. Leerzeichen, Bindestriche und Groß-/Kleinschreibung spielen keine Rolle. Ist nur ein Teil der Nummer zu sehen oder ein Zeichen falsch gelesen, erscheint „bitte prüfen“. Wurde keine oder keine passende Nummer erkannt, wählst du den Zähler in der Übersicht.
+   - Ein Fehler bei einem Foto bricht die anderen nicht ab.
+3. Die **Übersicht** zeigt pro Foto Vorschaubild, Zähler, Datum und Stand; alles ist änderbar. Hinweise je Zeile:
+   - Stand **kleiner als die vorherige** oder **größer als die folgende Ablesung**,
+   - **ungewöhnlicher Tagesverbrauch** (mehr als das 3-Fache oder weniger als ein Drittel des Durchschnitts),
+   - für Zähler und Tag gibt es **schon eine Ablesung**: wahlweise überspringen oder ersetzen,
+   - **zwei Fotos** ergeben denselben Zähler am selben Tag.
+4. Zeilen lassen sich einzeln abwählen. **„Alle übernehmen“** speichert die ausgewählten Ablesungen mit ihrem Foto im Fotoarchiv.
+   - Behältst du eine Zeile trotz Hinweis „kleiner/größer als …“ ausgewählt, wird sie trotzdem gespeichert.
+   - Fotos von abgewählten oder übersprungenen Zeilen und von abgebrochenen Vorgängen werden wieder gelöscht.
+5. Fotos, die der Browser nicht lesen kann (z. B. **HEIC** in Chrome/Firefox), sind mit einem Hinweis markiert. Abhilfe: in den iPhone-Kameraeinstellungen „Formate → Maximale Kompatibilität“ wählen oder das Foto als JPEG teilen.
 
 **Voraussetzungen**
 
@@ -273,6 +285,27 @@ Dieselben Daten liefert der Websocket-Befehl `energy_tracker/cost_history` (Para
 
 Die Dateien nutzen Semikolon als Trennzeichen und bei deutscher Spracheinstellung das Dezimalkomma, sodass Excel sie direkt öffnet.
 
+### Erinnerung einrichten
+
+Die Integration erinnert dich, wenn ein Zähler länger nicht abgelesen wurde. Einstellungen unter **Einstellungen → Geräte & Dienste → Energy Tracker → Konfigurieren**:
+
+| Option | Standard | Bedeutung |
+| --- | --- | --- |
+| Ablese-Erinnerung | an | Erinnerung ein- oder ausschalten |
+| Tage ohne Ablesung bis zur Erinnerung | 8 | ein Zähler ist fällig, wenn seine letzte Ablesung länger zurückliegt (bei 8: ab dem 9. Tag) |
+| Erinnerung wiederholen alle X Tage | 3 | ein fälliger Zähler wird erst nach so vielen Tagen erneut gemeldet, nicht täglich |
+| Uhrzeit der täglichen Prüfung | 18:00 | wann geprüft und erinnert wird |
+| Push-Nachricht an | – | optional: eine notify-Aktion oder -Entität, z. B. die Home-Assistant-App auf dem Handy (`notify.mobile_app_…`) |
+
+So funktioniert es:
+
+- Einmal täglich zur eingestellten Uhrzeit wird jeder Zähler geprüft. Jede Ablesung zählt, egal ob von Hand, per Foto, Import oder aus einer Abrechnung.
+- Alle fälligen Zähler stehen in **einem** Hinweis in Home Assistant, z. B. „Zählerstände ablesen: Gas (seit 9 Tagen), Wasser (seit 9 Tagen)“, mit Link zum Panel.
+- Ist ein Push-Ziel eingestellt, kommt zusätzlich eine kurze Nachricht. Ein Tipp darauf öffnet das Panel (`url` für iOS, `clickAction` für Android).
+- Erfasst du eine Ablesung, verschwindet der Zähler sofort aus dem Hinweis. Ist keiner mehr fällig, verschwindet der Hinweis ganz.
+- Wann zuletzt erinnert wurde, wird gespeichert. Ein Neustart von Home Assistant löst deshalb keine zweite Nachricht aus; der Hinweis wird ohne Push wiederhergestellt.
+- Für eigene Automationen gibt es pro Zähler den `binary_sensor` **„Ablesung fällig“** mit den Attributen `days_since_last_reading` und `last_reading`. Er funktioniert auch bei ausgeschalteter Erinnerung.
+
 ### Rechte
 
 Lesen und Auswerten kann jeder angemeldete Benutzer. Zähler, Zählerstände und Verträge ändern sowie Fotos hochladen können nur Administratoren.
@@ -318,7 +351,6 @@ Die Rechenlogik liegt in `calc.py` und hat keine Abhängigkeit von Home Assistan
 
 - Saisonprofil aus den eigenen Messdaten lernen statt eines Standardprofils
 - Foto-Erkennung auch als Aktion für Automationen (z. B. mit einer Kamera am Zähler)
-- Erinnerung an die Ablesung
 - Einspeisezähler (PV) und Zwei-Tarif-Zähler (HT/NT)
 
 ## Lizenz

@@ -28,6 +28,14 @@
       "last_bill": {
         "default": "mdi:file-document-check-outline"
       }
+    },
+    "binary_sensor": {
+      "reading_due": {
+        "default": "mdi:counter",
+        "state": {
+          "on": "mdi:clipboard-alert-outline"
+        }
+      }
     }
   },
   "services": {

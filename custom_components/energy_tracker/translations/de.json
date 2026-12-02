@@ -10,10 +10,17 @@
         "data": {
           "show_panel": "In der Seitenleiste anzeigen",
           "panel_title": "Titel in der Seitenleiste",
-          "ai_task_entity": "AI-Task-Entität für die Fotoerkennung"
+          "ai_task_entity": "AI-Task-Entität für die Fotoerkennung",
+          "reminder_enabled": "Ablese-Erinnerung",
+          "reminder_days": "Tage ohne Ablesung bis zur Erinnerung",
+          "reminder_repeat_days": "Erinnerung wiederholen alle X Tage",
+          "reminder_time": "Uhrzeit der täglichen Prüfung",
+          "notify_target": "Push-Nachricht an (optional)"
         },
         "data_description": {
-          "ai_task_entity": "Liest Zählernummer und Zählerstand aus einem Foto. Leer = bevorzugte AI-Task-Entität von Home Assistant."
+          "ai_task_entity": "Liest Zählernummer und Zählerstand aus einem Foto. Leer = bevorzugte AI-Task-Entität von Home Assistant.",
+          "reminder_enabled": "Zeigt einen Hinweis für alle Zähler, deren letzte Ablesung älter als die eingestellte Anzahl Tage ist.",
+          "notify_target": "Zum Beispiel die Home-Assistant-App auf dem Handy. Die Nachricht öffnet das Energy-Tracker-Panel."
         }
       }
     }
@@ -25,10 +32,17 @@
         "data": {
           "show_panel": "In der Seitenleiste anzeigen",
           "panel_title": "Titel in der Seitenleiste",
-          "ai_task_entity": "AI-Task-Entität für die Fotoerkennung"
+          "ai_task_entity": "AI-Task-Entität für die Fotoerkennung",
+          "reminder_enabled": "Ablese-Erinnerung",
+          "reminder_days": "Tage ohne Ablesung bis zur Erinnerung",
+          "reminder_repeat_days": "Erinnerung wiederholen alle X Tage",
+          "reminder_time": "Uhrzeit der täglichen Prüfung",
+          "notify_target": "Push-Nachricht an (optional)"
         },
         "data_description": {
-          "ai_task_entity": "Liest Zählernummer und Zählerstand aus einem Foto. Leer = bevorzugte AI-Task-Entität von Home Assistant."
+          "ai_task_entity": "Liest Zählernummer und Zählerstand aus einem Foto. Leer = bevorzugte AI-Task-Entität von Home Assistant.",
+          "reminder_enabled": "Zeigt einen Hinweis für alle Zähler, deren letzte Ablesung älter als die eingestellte Anzahl Tage ist.",
+          "notify_target": "Zum Beispiel die Home-Assistant-App auf dem Handy. Die Nachricht öffnet das Energy-Tracker-Panel."
         }
       }
     }
@@ -61,6 +75,11 @@
       },
       "last_bill": {
         "name": "Letzte Abrechnung (Erstattung + / Nachzahlung −)"
+      }
+    },
+    "binary_sensor": {
+      "reading_due": {
+        "name": "Ablesung fällig"
       }
     }
   },

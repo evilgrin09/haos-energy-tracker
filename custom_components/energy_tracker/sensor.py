@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -21,6 +21,7 @@ from homeassistant.util import dt as dt_util
 from . import EnergyTrackerConfigEntry
 from .analysis import meter_overview
 from .const import DOMAIN, NAME, SIGNAL_DATA_UPDATED
+from .devices import remove_meter_device, update_meter_device_name
 from .store import TrackerStore
 
 Overview = dict[str, Any]
@@ -223,14 +224,6 @@ def _reading_device_class(meter: dict[str, Any]) -> SensorDeviceClass | None:
     return None
 
 
-@callback
-def _update_device_name(hass: HomeAssistant, meter_id: str, name: str | None) -> None:
-    dev_reg = dr.async_get(hass)
-    device = dev_reg.async_get_device(identifiers={(DOMAIN, meter_id)})
-    if device and name and device.name != name:
-        dev_reg.async_update_device(device.id, name=name)
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: EnergyTrackerConfigEntry,
@@ -252,22 +245,20 @@ async def async_setup_entry(
                 ]
                 new.extend(entities[meter_id])
             else:
-                _update_device_name(hass, meter_id, overview["meter"].get("name"))
+                update_meter_device_name(hass, entry.entry_id, meter_id, overview["meter"].get("name"))
                 for entity in entities[meter_id]:
                     entity.update_overview(overview)
 
         removed = [meter_id for meter_id in entities if meter_id not in store.meters]
         if removed:
             ent_reg = er.async_get(hass)
-            dev_reg = dr.async_get(hass)
             for meter_id in removed:
                 for entity in entities.pop(meter_id):
                     if entity.registry_entry:
                         ent_reg.async_remove(entity.entity_id)
                     else:
                         hass.async_create_task(entity.async_remove())
-                if device := dev_reg.async_get_device(identifiers={(DOMAIN, meter_id)}):
-                    dev_reg.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
+                remove_meter_device(hass, entry.entry_id, meter_id)
         if new:
             async_add_entities(new)
 

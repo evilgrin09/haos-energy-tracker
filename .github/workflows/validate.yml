@@ -32,5 +32,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: node --check custom_components/energy_tracker/frontend/energy-tracker-panel.js
+      - run: for f in custom_components/energy_tracker/frontend/*.js; do node --check "$f"; done
       - run: node --test tests/js/*.test.mjs

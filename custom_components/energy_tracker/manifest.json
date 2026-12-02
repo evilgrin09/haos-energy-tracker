@@ -13,6 +13,7 @@
     "frontend",
     "http",
     "panel_custom",
+    "persistent_notification",
     "websocket_api"
   ],
   "documentation": "https://github.com/evilgrin09/haos-energy-tracker",
@@ -21,5 +22,5 @@
   "issue_tracker": "https://github.com/evilgrin09/haos-energy-tracker/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.6.3"
+  "version": "0.7.0"
 }

@@ -206,7 +206,15 @@ async def test_config_flow(hass: HomeAssistant) -> None:
         result["flow_id"], {"show_panel": False, "panel_title": "Verbrauch"}
     )
     assert result["type"] == "create_entry"
-    assert result["options"] == {"show_panel": False, "panel_title": "Verbrauch"}
+    assert result["options"] == {
+        "show_panel": False,
+        "panel_title": "Verbrauch",
+        # reading reminder with its defaults
+        "reminder_enabled": True,
+        "reminder_days": 8,
+        "reminder_repeat_days": 3,
+        "reminder_time": "18:00:00",
+    }
 
 
 async def test_write_commands_need_admin(

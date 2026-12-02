@@ -479,9 +479,12 @@ def meter_cost_history(
     previous: dict[str, Any] | None = None
     for start, end in periods:
         year = period_costs(model, tariffs, shares, (start, end), today, data_start, meter_unit)
+        # payments calculated from the contract are only shown together with
+        # costs: a year without costs (gap) must not show (and add up) payments
         own_advances = [amount for day, amount in payments if start <= day <= end]
-        year["advances"] = math.fsum(own_advances) if own_advances else None
-        year["advances_source"] = SOURCE_CALCULATED if own_advances else None
+        has_cost = year["total_cost"] is not None
+        year["advances"] = math.fsum(own_advances) if own_advances and has_cost else None
+        year["advances_source"] = SOURCE_CALCULATED if own_advances and has_cost else None
         year["result"] = None
         year["result_source"] = None
         year["result_incomplete"] = False
@@ -572,6 +575,9 @@ def sum_years(per_meter: list[tuple[str, list[dict[str, Any]]]]) -> list[dict[st
                 entry["estimated_days"] = max(entry["estimated_days"], year.get("estimated_days", 0))
                 entry["total_cost"] += year["total_cost"]
                 entry["sources"].add(year["source"])
+            # payments and result of a meter only count together with its costs
+            if year["total_cost"] is None:
+                continue
             for key in ("advances", "result"):
                 if year[key] is not None:
                     entry[key] = (entry[key] or 0.0) + year[key]

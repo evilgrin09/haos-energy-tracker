@@ -25,7 +25,7 @@ def test_price_format_node_tests() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-@pytest.mark.parametrize("name", ["energy-tracker-panel.js", "price-format.js"])
+@pytest.mark.parametrize("name", ["energy-tracker-panel.js", "price-format.js", "photo-utils.js"])
 def test_frontend_syntax(name: str) -> None:
     """node --check for the panel modules."""
     result = subprocess.run(
@@ -40,3 +40,4 @@ def test_module_import_is_versioned() -> None:
     version = re.search(r'"version": "([^"]+)"', manifest).group(1)
     panel = (FRONTEND / "energy-tracker-panel.js").read_text()
     assert f'from "./price-format.js?v={version}"' in panel
+    assert f'from "./photo-utils.js?v={version}"' in panel

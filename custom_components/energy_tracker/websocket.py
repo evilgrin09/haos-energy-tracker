@@ -228,6 +228,76 @@ async def ws_reading_save(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): f"{DOMAIN}/reading/save_batch",
+        vol.Required("readings"): vol.All(
+            [
+                {
+                    vol.Required("meter_id"): cv.string,
+                    vol.Required("date"): _DATE,
+                    vol.Required("value"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+                    vol.Optional("reset", default=False): cv.boolean,
+                    vol.Optional("note"): _OPT_STR,
+                    # replace this existing reading (same meter and day)
+                    vol.Optional("replace_reading_id"): cv.string,
+                    vol.Optional("photo_id"): vol.All(cv.string, vol.Match(PHOTO_ID_RE)),
+                    vol.Optional("force", default=False): cv.boolean,
+                }
+            ],
+            vol.Length(max=200),
+        ),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_reading_save_batch(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Save several readings (e.g. from photos); one failing reading does not stop the others."""
+    try:
+        store = _store(hass)
+    except TrackerError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    results: list[dict[str, Any]] = []
+    for index, item in enumerate(msg["readings"]):
+        data = {
+            "meter_id": item["meter_id"],
+            "date": item["date"].isoformat(),
+            "value": item["value"],
+            "reset": item["reset"],
+            "note": item.get("note") or "",
+        }
+        replace_id = item.get("replace_reading_id")
+        try:
+            if replace_id and store.readings.get(replace_id, {}).get("meter_id") != item["meter_id"]:
+                raise TrackerError("not_found", f"Reading {replace_id} not found")
+            reading = store.save_reading(data, replace_id, item["force"])
+            photo = None
+            if item.get("photo_id"):
+                photo = await async_archive_photo(hass, store, item["photo_id"], reading)
+        except TrackerError as err:
+            results.append({"index": index, "status": "error", "code": err.code, "message": str(err)})
+            continue
+        results.append(
+            {
+                "index": index,
+                "status": "replaced" if replace_id else "saved",
+                "reading": store.readings[reading["id"]],
+                "photo": photo,
+            }
+        )
+    connection.send_result(
+        msg["id"],
+        {
+            "results": results,
+            "saved": sum(1 for r in results if r["status"] != "error"),
+            "errors": sum(1 for r in results if r["status"] == "error"),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): f"{DOMAIN}/photo/discard",
         vol.Required("photo_id"): vol.All(cv.string, vol.Match(PHOTO_ID_RE)),
     }
@@ -526,6 +596,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_meter_save,
         ws_meter_delete,
         ws_reading_save,
+        ws_reading_save_batch,
         ws_photo_discard,
         ws_reading_import,
         ws_import_preview,

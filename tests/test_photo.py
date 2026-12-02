@@ -236,3 +236,81 @@ async def test_recognize_errors(hass: HomeAssistant, client) -> None:
     assert resp.status == 400
     assert (await resp.json())["code"] == "no_ai_entity"
     assert not list((tmp_path / DOMAIN / "tmp").iterdir())
+
+
+async def test_save_batch_of_readings(hass: HomeAssistant, client, hass_ws_client) -> None:
+    """Several readings from photos: new, replaced, rejected and forced; photos are archived."""
+    _http, meter, tmp_path = client
+    store = hass.data[DOMAIN]
+    gas = store.save_meter({"name": "Erdgas", "type": "gas", "unit": "m³", "number": "G1"})
+    store.save_reading({"meter_id": gas["id"], "date": "2025-03-01", "value": 500})
+    existing = store.save_reading({"meter_id": gas["id"], "date": "2025-03-10", "value": 520})
+    tmp = tmp_path / DOMAIN / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    photos = []
+    for letter in "abc":
+        name = letter * 32 + ".jpg"
+        (tmp / name).write_bytes(b"\xff\xd8photo")
+        photos.append(name)
+
+    ws = await hass_ws_client(hass)
+    await ws.send_json_auto_id(
+        {
+            "type": f"{DOMAIN}/reading/save_batch",
+            "readings": [
+                {"meter_id": meter["id"], "date": "2025-03-07", "value": 1100, "photo_id": photos[0]},
+                {
+                    "meter_id": gas["id"],
+                    "date": "2025-03-10",
+                    "value": 525,
+                    "replace_reading_id": existing["id"],
+                    "photo_id": photos[1],
+                },
+                # lower than the previous reading: rejected without force
+                {"meter_id": gas["id"], "date": "2025-03-12", "value": 400},
+                {
+                    "meter_id": gas["id"],
+                    "date": "2025-03-13",
+                    "value": 410,
+                    "force": True,
+                    "photo_id": photos[2],
+                },
+            ],
+        }
+    )
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    result = msg["result"]
+    assert (result["saved"], result["errors"]) == (3, 1)
+    statuses = [(r["index"], r["status"]) for r in result["results"]]
+    assert statuses == [(0, "saved"), (1, "replaced"), (2, "error"), (3, "saved")]
+    assert result["results"][2]["code"] == "value_too_low"
+
+    readings = {(r["meter_id"], r["date"]): r for r in store.readings.values()}
+    assert readings[(meter["id"], "2025-03-07")]["value"] == 1100
+    assert readings[(gas["id"], "2025-03-10")]["id"] == existing["id"]
+    assert readings[(gas["id"], "2025-03-10")]["value"] == 525
+    assert (gas["id"], "2025-03-12") not in readings
+    # two gas meters (fixture): the meter name is part of the file name
+    assert readings[(gas["id"], "2025-03-13")]["photo"].endswith("/gas/2025/03/20250313-gas-erdgas.jpg")
+    archived = tmp_path / DOMAIN / "electricity" / "2025" / "03" / "20250307-electricity.jpg"
+    assert archived.is_file()
+    assert (tmp_path / DOMAIN / "gas" / "2025" / "03" / "20250310-gas-erdgas.jpg").is_file()
+    assert not any(tmp.iterdir())
+
+    # replacing a reading of another meter is refused
+    await ws.send_json_auto_id(
+        {
+            "type": f"{DOMAIN}/reading/save_batch",
+            "readings": [
+                {
+                    "meter_id": meter["id"],
+                    "date": "2025-03-10",
+                    "value": 1200,
+                    "replace_reading_id": existing["id"],
+                }
+            ],
+        }
+    )
+    msg = await ws.receive_json()
+    assert msg["result"]["results"][0]["code"] == "not_found"

@@ -6,7 +6,7 @@ from datetime import datetime
 import hashlib
 from pathlib import Path
 
-from homeassistant.components import frontend, panel_custom
+from homeassistant.components import frontend, panel_custom, persistent_notification
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -21,6 +21,7 @@ from homeassistant.exceptions import ServiceValidationError
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 import voluptuous as vol
@@ -34,6 +35,7 @@ from .const import (
     ATTR_VALUE,
     CONF_PANEL_TITLE,
     CONF_SHOW_PANEL,
+    DATA_REMINDER,
     DATA_STATISTICS,
     DOMAIN,
     NAME,
@@ -46,9 +48,15 @@ from .const import (
 )
 from .energy_stats import StatisticsManager, async_clear_meters
 from .photo import RecognizeView
+from .reminder import (
+    NOTIFICATION_ID,
+    STATE_KEY as REMINDER_STATE_KEY,
+    STATE_VERSION as REMINDER_STATE_VERSION,
+    ReminderManager,
+)
 from .store import TrackerError, TrackerStore
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
@@ -156,6 +164,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergyTrackerConfigEntry
     entry.async_on_unload(async_track_time_change(hass, stats.async_schedule, minute=1, second=0))
     stats.async_schedule()
 
+    # reminder to read the meters
+    reminder = ReminderManager(hass, entry, store)
+    hass.data[DATA_REMINDER] = reminder
+    await reminder.async_setup()
+    entry.async_on_unload(reminder.async_unload)
+
     @callback
     def _new_day(_now: datetime) -> None:
         """Refresh values once a day (estimates and forecasts change)."""
@@ -178,6 +192,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: EnergyTrackerConfigEntr
         await entry.runtime_data.async_flush()
         hass.data.pop(DOMAIN, None)
         hass.data.pop(DATA_STATISTICS, None)
+        hass.data.pop(DATA_REMINDER, None)
     return unloaded
 
 
@@ -190,3 +205,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await store.async_load()
     async_clear_meters(hass, list(store.meters))
     await store.async_remove()
+    await Store(hass, REMINDER_STATE_VERSION, REMINDER_STATE_KEY).async_remove()
+    persistent_notification.async_dismiss(hass, NOTIFICATION_ID)
