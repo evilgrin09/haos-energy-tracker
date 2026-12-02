@@ -242,15 +242,15 @@ def _fixture_model(name: str, meter_type: str, method: str | None = None):
     ("name", "meter_type", "last_year", "tolerance"),
     [
         ("Strom", "electricity", 4049.0, 0.03),
-        # mild October 2026 and a lower consumption in the last 365 days
-        ("Gas", "gas", 915.55, 0.10),
-        ("Wasser", "water", 109.0, 0.03),
+        ("Gas", "gas", 915.55, 0.03),
+        ("Wasser", "water", 114.0, 0.03),
     ],
 )
-def test_forecast_with_real_data(name: str, meter_type: str, last_year: float, tolerance: float) -> None:
+def test_forecast_with_fixture_data(name: str, meter_type: str, last_year: float, tolerance: float) -> None:
     """The forecast for 2026/27 follows the consumption of the last billing year.
 
-    Reference: readings 08.09.2025 - 07.09.2026 as reported to the utility.
+    Reference: readings 08.09.2025 - 07.09.2026 of the (synthetic) fixture data,
+    which have a rising consumption, so the last 365 days beat the 2-year average.
     """
     today = date(2026, 11, 17)
     model = _fixture_model(name, meter_type)

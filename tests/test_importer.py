@@ -41,9 +41,9 @@ def _text(name: str) -> str:
 @pytest.mark.parametrize(
     ("name", "lines", "days", "merged_lines", "first", "last_value"),
     [
-        (STROM, 44, 41, 3, (date(2024, 1, 1), 12000.0), 22667.1),
-        (GAS, 36, 36, 0, (date(2024, 1, 1), 4000.0), 6318.38),
-        (WASSER, 38, 37, 1, (date(2024, 1, 1), 210.0), 510.0),
+        (STROM, 48, 43, 5, (date(2024, 1, 1), 12000.0), 22667.1),
+        (GAS, 40, 40, 0, (date(2024, 1, 1), 4000.0), 6318.38),
+        (WASSER, 40, 39, 1, (date(2024, 1, 1), 210.0), 510.0),
     ],
 )
 def test_ios_export_files(name, lines, days, merged_lines, first, last_value) -> None:
@@ -75,14 +75,15 @@ def test_same_day_latest_time_wins() -> None:
     assert by_day[date(2024, 7, 1)] == 13674.9  # 20:05, not 07:55
     assert by_day[date(2024, 7, 2)] == 13684.2  # 20:05, not 07:55 or 19:12
     assert by_day[date(2024, 7, 3)] == 13693.1  # 20:05, not 07:55
-    assert by_day[date(2024, 7, 4)] == 13696.5
-    assert [m["date"] for m in parsed.merged] == ["2024-07-01", "2024-07-02", "2024-07-03"]
-    assert parsed.merged[0] == {
+    assert by_day[date(2024, 7, 4)] == 13696.5  # only a morning reading
+    assert [m["date"] for m in parsed.merged] == ["2024-06-30", "2024-07-01", "2024-07-02", "2024-07-03"]
+    assert parsed.merged[1] == {
         "date": "2024-07-01",
         "count": 2,
         "kept": 13674.9,
         "dropped": [13670.0],
     }
+    assert parsed.merged[2]["count"] == 3
     # identical duplicate lines in the water file
     water = parse_csv(_text(WASSER))
     assert water.merged == [{"date": "2025-09-08", "count": 2, "kept": 378.0, "dropped": [378.0]}]
@@ -111,11 +112,11 @@ def test_suggest_meter(filename, expected) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("22667,1", 22667.1),
-        ("510", 510.0),
-        ("6318,38", 6318.38),
-        ("6.318,38", 6318.38),
-        ("6,318.38", 6318.38),
+        ("12345,6", 12345.6),
+        ("512", 512.0),
+        ("4321,09", 4321.09),
+        ("4.321,09", 4321.09),
+        ("4,321.09", 4321.09),
         ("1.234.567", 1234567.0),
         ("12 345,6", 12345.6),
         ("abc", None),
@@ -256,9 +257,9 @@ async def test_import_ios_files(recorder_mock, hass: HomeAssistant, ws) -> None:
     """Import the three files into new meters and check readings and statistics."""
     store = hass.data[DOMAIN]
     expected = {
-        STROM: ("Strom", "electricity", "kWh", 41, 3, 22667.1),
-        GAS: ("Gas", "gas", "m³", 36, 0, 6318.38),
-        WASSER: ("Wasser", "water", "m³", 37, 1, 510.0),
+        STROM: ("Strom", "electricity", "kWh", 43, 5, 22667.1),
+        GAS: ("Gas", "gas", "m³", 40, 0, 6318.38),
+        WASSER: ("Wasser", "water", "m³", 39, 1, 510.0),
     }
     meter_ids = {}
     for name, (meter_name, meter_type, unit, days, merged, last) in expected.items():
@@ -299,16 +300,16 @@ async def test_import_ios_files(recorder_mock, hass: HomeAssistant, ws) -> None:
     msg = await ws("import/preview", name=STROM, text=_text(STROM), suggest=True)
     assert msg["result"]["meter_id"] == meter_ids[STROM]
     assert msg["result"]["new"] == 0
-    assert len(msg["result"]["skipped_existing"]) == 41
+    assert len(msg["result"]["skipped_existing"]) == 43
     msg = await ws("import/commit", text=_text(STROM), meter_id=meter_ids[STROM])
-    assert (msg["result"]["added"], msg["result"]["skipped"]) == (0, 41)
+    assert (msg["result"]["added"], msg["result"]["skipped"]) == (0, 43)
 
     # replace: same result, nothing doubled
     msg = await ws("import/preview", text=_text(STROM), meter_id=meter_ids[STROM], replace=True)
-    assert (msg["result"]["new"], msg["result"]["replaced"]) == (41, 41)
+    assert (msg["result"]["new"], msg["result"]["replaced"]) == (43, 43)
     msg = await ws("import/commit", text=_text(STROM), meter_id=meter_ids[STROM], replace=True)
-    assert msg["result"]["added"] == 41
-    assert len(store.meter_readings(meter_ids[STROM])) == 41
+    assert msg["result"]["added"] == 43
+    assert len(store.meter_readings(meter_ids[STROM])) == 43
 
     # statistics for the energy dashboard are recalculated from the import
     await hass.data[DATA_STATISTICS].async_sync()

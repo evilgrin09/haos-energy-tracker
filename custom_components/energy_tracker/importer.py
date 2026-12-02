@@ -90,7 +90,7 @@ class ParseResult:
 
 
 def parse_number(text: str) -> float | None:
-    """Parse "22667,1", "6.318,38", "6,318.38" or "510"."""
+    """Parse "12345,6", "4.321,09", "4,321.09" or "512"."""
     cleaned = re.sub(r"[\s' ]", "", text)
     if not re.fullmatch(r"[+-]?[0-9.,]+", cleaned) or not re.search(r"\d", cleaned):
         return None
