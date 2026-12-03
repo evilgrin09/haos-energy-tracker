@@ -109,6 +109,8 @@ BILL_SCHEMA = {
     vol.Optional("z_number"): _OPT_POS,
     # annual bill, interim bill, final bill; None: suggested automatically
     vol.Optional("kind"): vol.Any(None, "", vol.In(BILL_KINDS)),
+    # supplier; empty: derived from the contract covering the period
+    vol.Optional("provider"): _OPT_STR,
     vol.Optional("note"): _OPT_STR,
 }
 
@@ -546,6 +548,8 @@ def ws_bill_save(hass: HomeAssistant, store: TrackerStore, msg: dict[str, Any]) 
     data = _dates_to_str(msg)
     bill_id = data.pop("bill_id", None)
     take_readings = data.pop("take_readings", False)
+    if "provider" in data:
+        data["provider"] = (data["provider"] or "").strip() or None
     for key in ("new_advance_from", "kind", "calorific_value", "z_number"):
         if data.get(key) == "":
             data[key] = None
@@ -580,6 +584,8 @@ def ws_bill_save(hass: HomeAssistant, store: TrackerStore, msg: dict[str, Any]) 
 def ws_bill_check(hass: HomeAssistant, store: TrackerStore, msg: dict[str, Any]) -> dict[str, Any]:
     """Check a bill in the form before saving it (plausibility, unit, suggested kind)."""
     data = _dates_to_str(msg)
+    if "provider" in data:
+        data["provider"] = (data["provider"] or "").strip() or None
     for key in ("new_advance_from", "kind", "calorific_value", "z_number"):
         if data.get(key) == "":
             data[key] = None

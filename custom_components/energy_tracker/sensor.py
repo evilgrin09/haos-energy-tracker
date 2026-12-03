@@ -109,11 +109,13 @@ def _last_bill_attrs(ov: Overview) -> dict[str, Any]:
         "period_start": year["bills_start"],
         "period_end": year["bills_end"],
         "bill_count": summary["count"],
+        "providers": year["providers"],
         "bills": [
             {
                 "start": d["bill"]["start_date"],
                 "end": d["bill"]["end_date"],
                 "kind": d["kind"],
+                "provider": d["provider"],
                 "result": _r(d["result"]),
             }
             for d in year["bills"]

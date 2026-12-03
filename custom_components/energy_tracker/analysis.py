@@ -9,6 +9,7 @@ from .calc import (
     DEFAULT_BILLING_DAY,
     DEFAULT_BILLING_MONTH,
     aggregate,
+    bill_provider,
     bill_result,
     billing_forecast,
     billing_period_for,
@@ -180,6 +181,7 @@ def bill_details(
     year_start, year_end = billing_period_for(end, day, month)
     own = billing_forecast(store.model(meter_id), tariffs, (start, end), today, month)
     suggested = suggest_bill_kind(bill, store.meter_bills(meter_id) if bills is None else bills, tariffs)
+    provider, derived = bill_provider(bill, tariffs)
     return {
         "bill": bill,
         "label": period_label(start, end),
@@ -189,6 +191,9 @@ def bill_details(
         "year_end": year_end.isoformat(),
         "kind": bill.get("kind") or suggested,
         "kind_suggested": suggested,
+        # supplier entered at the bill or derived from the contract (provider_derived)
+        "provider": provider,
+        "provider_derived": derived,
         "result": bill_result(bill),
         "own": own,
         "comparison": compare_bill(bill, own, tariffs, units_differ(store, meter_id)),
@@ -271,10 +276,35 @@ def _bill_year(
         "bills_start": start.isoformat(),
         "bills_end": end.isoformat(),
         "bills": items,
+        "providers": _unique(d["provider"] for d in items),
         "summary": summary,
         "result": summary["result"],
         "own": own,
         "comparison": comparison,
+    }
+
+
+def _unique(names: Any) -> list[str]:
+    """Names without duplicates (case-insensitive), in order, without empty ones."""
+    seen: set[str] = set()
+    result = []
+    for name in names:
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            result.append(name)
+    return result
+
+
+def bill_info(bill: dict[str, Any], bills: list[dict[str, Any]], tariffs: list[Any]) -> dict[str, Any]:
+    """Short description of a bill: period, kind and supplier (for lists and tooltips)."""
+    provider, derived = bill_provider(bill, tariffs)
+    return {
+        "id": bill["id"],
+        "start": bill["start_date"],
+        "end": bill["end_date"],
+        "kind": bill.get("kind") or suggest_bill_kind(bill, bills, tariffs),
+        "provider": provider,
+        "provider_derived": derived,
     }
 
 
@@ -337,6 +367,8 @@ def check_bill(store: TrackerStore, data: dict[str, Any], today: date) -> dict[s
                     "plausibility": details["comparison"]["plausibility"],
                     "kind_suggested": details["kind_suggested"],
                     "year_label": details["year_label"],
+                    "provider": details["provider"],
+                    "provider_derived": details["provider_derived"],
                 }
     raise TrackerError("not_found", "Bill not found")  # pragma: no cover
 
@@ -426,6 +458,16 @@ def cost_history(
             mode,
             units_differ(store, mid),
         )
+        bills = store.meter_bills(mid)
+        tariffs = store.tariffs(mid)
+        for year in years:
+            first, last = parse_date(year["start"]), parse_date(year["end"])
+            ids = set(year.get("bill_ids") or [])
+            year["bills"] = [
+                bill_info(b, bills, tariffs)
+                for b in bills
+                if b["id"] in ids or first <= parse_date(b["end_date"]) <= last
+            ]
         meters.append(
             {
                 "meter_id": mid,

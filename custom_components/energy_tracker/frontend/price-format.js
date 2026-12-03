@@ -175,3 +175,39 @@ export const suggestConsumption = ({ readingStart, readingEnd, unit = "meter", f
   if (!factor || Number.isNaN(factor)) return null;
   return roundTo(diff * factor, 3);
 };
+
+/** Days between two ISO dates (inclusive), 0 if end < start. */
+const daysInclusive = (start, end) => {
+  const diff = (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000;
+  return Number.isFinite(diff) && diff >= 0 ? diff + 1 : 0;
+};
+
+/**
+ * Contract covering the largest part of a period (bill), null without overlap.
+ * Same rule as calc.tariff_for_period in the backend.
+ */
+export const contractForPeriod = (contracts, start, end) => {
+  if (!start || !end || end < start) return null;
+  let best = null;
+  let bestDays = 0;
+  for (const c of contracts || []) {
+    const first = c.start_date > start ? c.start_date : start;
+    const last = c.end_date && c.end_date < end ? c.end_date : end;
+    const days = daysInclusive(first, last);
+    if (days > bestDays) {
+      best = c;
+      bestDays = days;
+    }
+  }
+  return best;
+};
+
+/** Suppliers of contracts and bills for a suggestion list: unique (case-insensitive), sorted. */
+export const providerSuggestions = (contracts, bills) => {
+  const seen = new Map();
+  for (const item of [...(contracts || []), ...(bills || [])]) {
+    const name = String(item?.provider || "").trim();
+    if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+};

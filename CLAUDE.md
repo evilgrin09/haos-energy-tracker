@@ -1,7 +1,7 @@
 # Energy Tracker (Home Assistant) – Projektstand
 
 Custom Integration `energy_tracker` (HACS) mit eigenem Sidebar-Panel: Zählerstände erfassen,
-Verbrauch/Kosten auswerten, Abrechnung prognostizieren. Aktuelle Version: **0.7.2**,
+Verbrauch/Kosten auswerten, Abrechnung prognostizieren. Aktuelle Version: **0.7.3**,
 Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
 
 ## 1. Architektur (`custom_components/energy_tracker/`)
@@ -10,7 +10,7 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
   Jahresrate/Prognose, Tarife inkl. Preisphasen, Abrechnungszeiträume, Abschlagsplan,
   `billing_forecast`, `compare_bill`/`bill_plausibility`, `reading_at` (Interpolation zum Stichtag),
   `bill_conversion_factor` (gemeinsamer Faktor-Helfer), `combined_plausibility`, `bills_summary`,
-  `suggest_bill_kind`.
+  `suggest_bill_kind`, `tariff_for_period`/`bill_provider` (Versorger einer Rechnung).
 - `costs.py` – ohne HA: Kostenentwicklung je Kalender-/Abrechnungsjahr, `bill_days`
   (Abrechnungskosten auf Tage verteilen + Hochrechnung angrenzender Tage), Randlücken, `sum_years`.
 - `importer.py` – ohne HA: CSV-Import (iOS-App „Energy Tracker“ + eigenes Format), Vorschau.
@@ -28,7 +28,8 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
 - `config_flow.py` – Panel-Optionen, AI-Task-Entität, Erinnerungsoptionen (Options-Flow).
 - `frontend/energy-tracker-panel.js` – Web Component ohne Build/Bibliotheken, eigene SVG-Charts.
 - `frontend/price-format.js` – reine Funktionen ct↔€, Parsing, Plausibilität, Sortierung/Status,
-  Gas-Faktor (`factorFromGasValues`, `gasValueIssues`), `suggestConsumption`.
+  Gas-Faktor (`factorFromGasValues`, `gasValueIssues`), `suggestConsumption`,
+  `contractForPeriod`, `providerSuggestions`.
 - `frontend/photo-utils.js` – reine Funktionen EXIF-Datum, Fotodatum, Plausibilität Foto-Zeilen,
   Zustand des Prüfablaufs (Schritte bestätigt/übersprungen/gespeichert, Zusammenfassung).
 - Panel importiert die Module mit `?v=<manifest-version>` (Cache); Test prüft die Version.
@@ -47,11 +48,11 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
   `price_changes` [{date, unit_price?, base_price?, conversion_factor?, calorific_value?, z_number?, note}]
   (leer = unverändert),
   `advance_changes` [{date, amount}]; gespeichert aufsteigend nach Datum.
-- **bills**: Zeitraum, kind (annual|interim|final|None = Vorschlag), consumption
+- **bills**: Zeitraum, kind (annual|interim|final|None = Vorschlag), provider (None = aus Vertrag), consumption
   (+ consumption_unit meter|billing), total_cost, advances_paid,
   balance (+ = Erstattung), new_advance(+_from), reading_start/end (+ reading_end_estimated),
   unit_price/base_price/conversion_factor (+ calorific_value, z_number; nur Info), note.
-  kind, calorific_value, z_number sind optional, ohne Formatänderung (0.7.2).
+  kind, calorific_value, z_number (0.7.2) und provider (0.7.3) sind optional, ohne Formatänderung.
 - Separater Store `energy_tracker.reminder`: {reminded: {meter_id: date}, shown: [meter_ids]}.
 - **Regel: Jede Formatänderung des Stores = STORAGE_VERSION erhöhen + Migration in
   `store.migrate()` + Test.** Neue optionale Daten möglichst ohne Formatänderung lösen.
@@ -79,7 +80,13 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
 - Art der Abrechnung: gespeichert oder vorgeschlagen; nächster Vertrags-/Rechnungsbeginn
   ≤ 14 Tage nach Ende mit anderem Anbieter → final; sonst < 300 Tage → interim; sonst annual.
   Abschläge bei Teilrechnungen nur vergleichen, wenn im Zeitraum Abschläge fällig waren.
-- Sensor „Letzte Abrechnung“ = letztes abgeschlossenes Abrechnungsjahr (Summe seiner Rechnungen).
+- Sensor „Letzte Abrechnung“ = letztes abgeschlossenes Abrechnungsjahr (Summe seiner Rechnungen),
+  Attribut `providers`.
+- Kosten-, Abschlags- und Ergebnisvergleich (Einzelrechnung und Jahr) nur bei
+  cost_coverage ≥ 0,99, sonst None; Panel „Kein Kostenvergleich – Tarif deckt nur x % …“.
+- Versorger einer Rechnung: Feld `provider`, sonst Vertrag mit größter Überdeckung des
+  Zeitraums (abgeleitet, kursiv); Formular füllt ihn beim Anlegen/Ändern des Zeitraums vor.
+  Schlussrechnung: nächste Rechnung oder nächster Vertrag (≤ 14 Tage) mit anderem Versorger.
 - Gas: Faktor direkt oder Brennwert × Zustandszahl; `conversion_factor` ist maßgeblich,
   Brennwert/Zustandszahl nur Info. Rückfrage bei Brennwert ∉ 8–13, Z ∉ 0,80–1,05, Faktor ∉ 7–14.
 - Kosten nur für Tage mit Tarif/Abrechnung; Lücken nie als 0 € (gap: no_data/no_tariff),
@@ -142,3 +149,5 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
 - 0.7.2 Abrechnungen: Einheiten-Verwechslung erkennen + umstellen, Prüfung im Formular (`bill/check`),
   Verbrauchsvorschlag, gemeinsame Plausibilität pro Jahr; mehrere Rechnungen pro Abrechnungsjahr
   mit Summen und Art (Jahres-/Zwischen-/Schlussrechnung); Gas-Faktor aus Brennwert × Zustandszahl.
+- 0.7.3 Kostenvergleich nur bei vollständiger Tarifabdeckung; Versorger an jeder Abrechnung
+  (Feld, Vorbelegung aus Vertrag, Anzeige „Versorger · Art“, Erkennung Schlussrechnung, Sensor).

@@ -42,7 +42,7 @@ Die Idee stammt von der iOS-App „Energy Tracker“. Das hier ist eine eigenst�
 | Durchschnitt pro Tag | inkl. Datenqualität |
 | Prognose Kosten Abrechnungszeitraum | aktuelles Abrechnungsjahr; nur wenn ein Tarif im Zeitraum liegt |
 | Erwartete Erstattung (+) / Nachzahlung (−) | aktuelles Abrechnungsjahr; Attribute u. a. `billing_year`, Zählerstände, Abschläge, empfohlener Abschlag |
-| Letzte Abrechnung (Erstattung + / Nachzahlung −) | Ergebnis des letzten abgeschlossenen Abrechnungsjahres mit Abrechnung (Summe aller Abrechnungen des Jahres); Attribute: Abrechnungsjahr, Zeitraum, Anzahl und einzelne Ergebnisse der Abrechnungen, Abweichung zur eigenen Berechnung |
+| Letzte Abrechnung (Erstattung + / Nachzahlung −) | Ergebnis des letzten abgeschlossenen Abrechnungsjahres mit Abrechnung (Summe aller Abrechnungen des Jahres); Attribute: Abrechnungsjahr, Zeitraum, Versorger (`providers`), Anzahl und einzelne Ergebnisse der Abrechnungen, Abweichung zur eigenen Berechnung |
 | Ablesung fällig (`binary_sensor`) | an, wenn die letzte Ablesung älter ist als die eingestellte Anzahl Tage; Attribute `days_since_last_reading`, `last_reading` |
 
 Kosten-Attribute haben zusätzlich `cost_coverage`: der Anteil der Tage (in %), für die ein Tarif erfasst ist. Unter 100 sind die Kosten unvollständig.
@@ -90,9 +90,12 @@ Der Reiter **Abrechnung** zeigt pro Zähler:
   - Gibt es **mehrere Abrechnungen** mit Enddatum im Jahr (z. B. Jahresabrechnung und Schlussrechnung beim Versorgerwechsel), stehen alle in einer Tabelle mit Kosten, Abschlägen und Ergebnis sowie einer **Summenzeile**. Verglichen wird die Summe mit der eigenen Berechnung für den gesamten Zeitraum der Abrechnungen. Der Vergleich jeder einzelnen Abrechnung lässt sich aufklappen. Fehlen bei einer Abrechnung Angaben, ist die Summe als unvollständig markiert.
 - **Hinweise zu fehlenden Tarifen**: Lücken zwischen Verträgen, die Zeit vor dem ersten Vertrag und abgelaufene Verträge. Tage ohne Tarif haben keine Kosten. Die Abdeckung wird überall angezeigt.
 - **Tarife & Verträge**: Verträge dürfen in der Vergangenheit liegen. Trägst du ältere Verträge nach, werden Kosten, Prognose und die Kostenstatistik im Energie-Dashboard rückwirkend neu berechnet.
-- **Abrechnungen des Versorgers**: Zeitraum, **Art**, abgerechneter Verbrauch (in Zählereinheit oder Abrechnungseinheit, z. B. kWh bei Gas), Gesamtkosten, gezahlte Abschläge, Ergebnis (leer = Abschläge − Kosten), neuer Abschlag ab Datum und Notiz.
+- **Abrechnungen des Versorgers**: Zeitraum, **Versorger**, **Art**, abgerechneter Verbrauch (in Zählereinheit oder Abrechnungseinheit, z. B. kWh bei Gas), Gesamtkosten, gezahlte Abschläge, Ergebnis (leer = Abschläge − Kosten), neuer Abschlag ab Datum und Notiz.
   - **Art der Abrechnung:** Jahres-, Zwischen- oder Schlussrechnung, angezeigt als z. B. „Zwischenabrechnung 31.07.–07.09.2026“. Ohne Auswahl schlägt das Panel die Art vor: Beginnt innerhalb von 14 Tagen nach dem Ende ein Vertrag oder eine Abrechnung eines **anderen Anbieters**, ist es eine Schlussrechnung. Sonst ist es bei weniger als 300 Tagen eine Zwischenabrechnung, ab 300 Tagen eine Jahresabrechnung.
   - Abschläge vergleicht die Integration bei kurzen Abrechnungen nur, wenn im Zeitraum laut Vertrag Abschläge fällig waren.
+  - **Versorger:** Beim Anlegen und beim Ändern des Zeitraums füllt das Formular den Versorger aus dem Vertrag vor, der den größten Teil des Zeitraums abdeckt. Du kannst ihn frei ändern; die Vorschlagsliste enthält alle Versorger aus Verträgen und Abrechnungen des Zählers. Ist das Feld leer, zeigt das Panel den Versorger des passenden Vertrags *kursiv* an. Unter jeder Abrechnung steht „Versorger · Art“, auch in der Jahresübersicht und im Reiter Kosten.
+  - Die Schlussrechnung wird auch ohne Verträge erkannt, wenn die nächste Abrechnung einen anderen Versorger hat.
+  - **Kostenvergleich nur bei vollständigem Tarif:** Kosten, Abschläge und Ergebnis vergleicht die Integration nur, wenn Tarife mindestens 99 % des Zeitraums abdecken. Sonst steht dort „Kein Kostenvergleich – Tarif deckt nur x % des Zeitraums ab“. Der Verbrauch wird weiter verglichen.
 
 **Preisänderung erfassen**
 

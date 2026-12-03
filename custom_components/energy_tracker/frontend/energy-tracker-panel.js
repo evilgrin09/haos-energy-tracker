@@ -7,6 +7,7 @@
 
 import {
   changeStatus,
+  contractForPeriod,
   factorFromGasValues,
   formatFactor,
   formatInputNumber,
@@ -18,10 +19,11 @@ import {
   parsePriceInput,
   priceInputValue,
   priceUnitLabel,
+  providerSuggestions,
   suggestConsumption,
   unitsDiffer,
   usesCent,
-} from "./price-format.js?v=0.7.2";
+} from "./price-format.js?v=0.7.3";
 import {
   checkPhotoRows,
   confirmStep,
@@ -38,7 +40,7 @@ import {
   reviewCounts,
   skipStep,
   validateStep,
-} from "./photo-utils.js?v=0.7.2";
+} from "./photo-utils.js?v=0.7.3";
 
 const DOMAIN = "energy_tracker";
 
@@ -75,6 +77,10 @@ const STRINGS = {
     timeline_price: "Preisänderung",
     timeline_advance: "Abschlag",
     timeline_end: "Vertragsende",
+    no_cost_compare: "Kein Kostenvergleich – Tarif deckt nur {p} % des Zeitraums ab",
+    provider_derived: "aus dem Vertrag übernommen",
+    bill_provider: "Versorger",
+    bill_provider_hint: "Leer: Versorger aus dem Vertrag",
     kind_annual: "Jahresabrechnung",
     kind_interim: "Zwischenabrechnung",
     kind_final: "Schlussrechnung",
@@ -491,6 +497,10 @@ const STRINGS = {
     timeline_price: "Price change",
     timeline_advance: "Advance payment",
     timeline_end: "Contract end",
+    no_cost_compare: "No cost comparison – the tariff covers only {p} % of the period",
+    provider_derived: "taken from the contract",
+    bill_provider: "Supplier",
+    bill_provider_hint: "Empty: supplier from the contract",
     kind_annual: "Annual bill",
     kind_interim: "Interim bill",
     kind_final: "Final bill",
@@ -2911,7 +2921,7 @@ class EnergyTrackerPanel extends HTMLElement {
       ${c.balance ? `<tr><td>${esc(this._t("bill_result"))}</td><td class="num">${this._signedResult(c.balance.own)}</td><td class="num">${this._signedResult(c.balance.bill)}</td>
         <td class="num ${Math.abs(c.balance.diff) < 0.005 ? "" : "warn-text"}">${c.balance.diff > 0 ? "+" : ""}${this._money(c.balance.diff)}</td></tr>` : ""}
       </tbody></table></div>
-      ${c.cost_coverage < 0.9995 ? `<div class="hint">${esc(c.cost_coverage > 0 ? this._t("coverage_partial", { p: this._num(c.cost_coverage * 100, 0) }) : this._t("coverage_none"))}</div>` : ""}
+      ${c.cost_coverage < 0.99 ? `<div class="hint">${esc(this._t("no_cost_compare", { p: this._num(c.cost_coverage * 100, 0) }))}</div>` : ""}
     </div>`;
   }
 
@@ -2921,7 +2931,7 @@ class EnergyTrackerPanel extends HTMLElement {
     if (bills.length === 1) return this._comparisonHtml(bills[0], meter);
     const s = year.summary;
     const rows = bills
-      .map((d) => `<tr><td class="wrap">${esc(this._billTitle(d))}</td>
+      .map((d) => `<tr><td class="wrap">${esc(this._billTitle(d))}${this._billMeta(d)}</td>
         <td class="num">${this._money(d.bill.total_cost)}</td><td class="num">${this._money(d.bill.advances_paid)}</td><td class="num">${this._signedResult(d.result)}</td></tr>`)
       .join("");
     return `<div class="comparison"><div class="card-title">${esc(this._t("year_bills", { n: bills.length }))}</div>
@@ -2933,6 +2943,21 @@ class EnergyTrackerPanel extends HTMLElement {
       ${this._comparisonHtml({ comparison: year.comparison, bill: { consumption_unit: "meter" } }, meter, this._t("comparison_year"))}
       ${bills.map((d) => `<details class="bill-compare"><summary>${esc(this._t("comparison"))}: ${esc(this._billTitle(d))}</summary>${this._comparisonHtml(d, meter, "")}</details>`).join("")}
     </div>`;
+  }
+
+  /** "<Versorger> · <Art>"; a supplier taken from the contract is shown in italics. */
+  _billMeta(info) {
+    return `<div class="bill-meta">${this._billMetaText(info)}</div>`;
+  }
+
+  _billMetaText(info) {
+    const kind = this._t(`kind_${info.kind || "annual"}`);
+    const provider = info.provider
+      ? info.provider_derived
+        ? `<em title="${esc(this._t("provider_derived"))}">${esc(info.provider)}</em>`
+        : esc(info.provider)
+      : "";
+    return `${provider ? `${provider} · ` : ""}${esc(kind)}`;
   }
 
   _dateRange(start, end) {
@@ -2991,7 +3016,7 @@ class EnergyTrackerPanel extends HTMLElement {
     const factorText = bill.conversion_factor ? this._factorText(bill.conversion_factor, bill) : "";
     return `<div class="card">
       <div class="card-head"><div class="grow"><div class="card-title">${esc(this._billTitle(details))}</div>
-        <div class="muted">${esc(this._t("billing_year"))} ${esc(details.year_label)}${bill.note ? ` · ${esc(bill.note)}` : ""}</div></div>
+        ${this._billMeta(details)}<div class="muted">${esc(this._t("billing_year"))} ${esc(details.year_label)}${bill.note ? ` · ${esc(bill.note)}` : ""}</div></div>
         <span class="badge result-badge ${cls}">${this._signedResult(result)}</span>
         <button class="icon admin-only" data-action="edit-bill" data-id="${bill.id}" title="${esc(this._t("edit"))}"><ha-icon icon="mdi:pencil"></ha-icon></button>
         <button class="icon admin-only" data-action="delete-bill" data-id="${bill.id}" title="${esc(this._t("delete"))}"><ha-icon icon="mdi:delete"></ha-icon></button></div>
@@ -3298,6 +3323,11 @@ class EnergyTrackerPanel extends HTMLElement {
     // suggest taking over the readings if there are none on these days
     const hasReading = (day) => this._data.readings.some((r) => r.meter_id === meter.id && r.date === day && !r.reset);
     const takeDefault = !bill && start && end && !hasReading(addDays(start, -1)) && !hasReading(end);
+    // supplier: entered at the bill, for a new bill taken from the contract covering the period
+    const contracts = this._data.contracts.filter((c) => c.meter_id === meter.id);
+    const contractProvider = contractForPeriod(contracts, start, end)?.provider || "";
+    const providerValue = bill ? bill.provider || "" : contractProvider;
+    const providers = providerSuggestions(contracts, this._data.bills.filter((b) => b.meter_id === meter.id));
     return `<div class="card"><div class="card-title">${esc(bill ? this._t("edit") : this._t("add_bill"))} – ${esc(meter.name)}</div>
       <form data-form="bill" class="form-grid">
         <label class="field"><span>${esc(this._t("period_from"))}</span><input type="date" name="start_date" required value="${esc(start || "")}"></label>
@@ -3305,6 +3335,10 @@ class EnergyTrackerPanel extends HTMLElement {
         <label class="field"><span>${esc(this._t("bill_kind"))}</span><select name="kind">
           <option value="" ${bill?.kind ? "" : "selected"} data-auto="1">${esc(this._t("kind_auto", { kind: this._t(`kind_${this._billKindSuggestion(bill)}`) }))}</option>
           ${["annual", "interim", "final"].map((k) => `<option value="${k}" ${bill?.kind === k ? "selected" : ""}>${esc(this._t(`kind_${k}`))}</option>`).join("")}</select></label>
+        <label class="field"><span>${esc(this._t("bill_provider"))}</span><input name="provider" list="bill-providers" autocomplete="off"
+          value="${esc(providerValue)}" data-auto="${!bill && providerValue ? "1" : ""}" placeholder="${esc(contractProvider)}">
+          <datalist id="bill-providers">${providers.map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist>
+          <small>${esc(this._t("bill_provider_hint"))}</small></label>
         <label class="field"><span>${esc(this._t("bill_consumption"))}</span><input ${dec} name="consumption" value="${num("consumption")}"><small class="consumption-hint"></small></label>
         <label class="field"><span>${esc(this._t("unit"))}</span><select name="consumption_unit">
           <option value="meter" ${bill?.consumption_unit !== "billing" ? "selected" : ""}>${esc(this._t("unit_meter", { unit: meter.unit }))}</option>
@@ -3418,6 +3452,7 @@ class EnergyTrackerPanel extends HTMLElement {
     if (year.estimated_days) html += `<div class="muted">${esc(this._t("days_estimated", { n: year.estimated_days }))}</div>`;
     if (year.extrapolated_days) html += `<div class="muted">${esc(this._t("days_bill_price", { n: year.extrapolated_days }))}</div>`;
     if (year.bill_count > 1) html += `<div class="muted">${esc(this._t("bills_in_year", { n: year.bill_count }))}</div>`;
+    for (const b of year.bills || []) html += `<div class="muted small">${this._dateRange(b.start, b.end)}: ${this._billMetaText(b)}</div>`;
     if (meter && year.consumption !== null) html += `<div>${esc(this._t("consumption"))}: ${this._auto(year.consumption)} ${esc(meter.unit)}</div>`;
     if (year.change !== null && year.change !== undefined) html += `<div>${esc(this._t("change_prev"))}: ${year.change > 0 ? "+" : ""}${this._money(year.change)}</div>`;
     html += `<div class="muted">${esc(this._t("source"))}: ${this._costSource(year)}${year.status === "partial" && year.cost_coverage !== undefined ? ` · ${esc(this._t("covered", { p: this._num(year.cost_coverage * 100, 0) }))}` : ""}</div>`;
@@ -3461,7 +3496,7 @@ class EnergyTrackerPanel extends HTMLElement {
         if (y.extrapolated_days) partial += `<div class="muted small">${esc(this._t("days_bill_price", { n: y.extrapolated_days }))}</div>`;
         const avg = r.avg === null ? "–" : r.avgUnit === "ct/kWh" ? `${this._num(r.avg, 2)} ct/kWh` : `${this._money(r.avg)}/${esc(r.avgUnit.replace("€/", ""))}`;
         return `<tr class="${cls}"><td>${esc(r.label)}</td>
-          <td><span class="badge source-${y.source || "gap"}">${esc(r.source)}</span></td>
+          <td><span class="badge source-${y.source || "gap"}">${esc(r.source)}</span>${(y.bills || []).map((b) => this._billMeta(b)).join("")}</td>
           ${meter ? `<td class="num">${r.consumption === null ? "–" : `${this._auto(r.consumption)} ${esc(meter.unit)}`}</td>` : ""}
           <td class="num"><strong>${r.total === null ? "–" : this._money(r.total)}</strong>${partial}</td>
           <td class="num">${r.base === null ? (r.total !== null && y.split_known === false ? `<span class="muted small" title="${esc(this._t("split_unknown"))}">?</span>` : "–") : this._money(r.base)}</td>
@@ -3856,9 +3891,21 @@ class EnergyTrackerPanel extends HTMLElement {
     if (widget) this._updateFactorWidget(widget);
     const form = el.closest('form[data-form="bill"]');
     if (!form) return;
-    if (el.name === "consumption") el.dataset.auto = "";
+    if (el.name === "consumption" || el.name === "provider") el.dataset.auto = "";
+    if (el.name === "start_date" || el.name === "end_date") this._suggestBillProvider(form);
     if (["reading_start", "reading_end", "consumption_unit"].includes(el.name) || widget) this._suggestBillConsumption(form);
     this._scheduleBillCheck();
+  }
+
+  /** Supplier of the contract covering the period (only fills an empty or previously suggested field). */
+  _suggestBillProvider(form) {
+    const field = form.elements.provider;
+    const contracts = this._data.contracts.filter((c) => c.meter_id === this._state.meterId);
+    const provider = contractForPeriod(contracts, form.elements.start_date.value, form.elements.end_date.value)?.provider || "";
+    field.placeholder = provider;
+    if (field.value.trim() && field.dataset.auto !== "1") return;
+    field.value = provider;
+    field.dataset.auto = provider ? "1" : "";
   }
 
   /** Consumption from the bill readings (only fills an empty or previously suggested field). */
@@ -3957,6 +4004,7 @@ class EnergyTrackerPanel extends HTMLElement {
       start_date: data.start_date,
       end_date: data.end_date,
       kind: data.kind || null,
+      provider: (data.provider || "").trim() || null,
       consumption: num("consumption"),
       consumption_unit: data.consumption_unit,
       total_cost: num("total_cost"),
@@ -4463,6 +4511,7 @@ const STYLE = `
   .chips span.warn-chip .chip-button, .chips span.neutral-chip .chip-button { margin-left:6px; padding:2px 8px; min-height:0; }
   .chips span .chip-button { background:transparent; }
   .bill-check:empty { display:none; }
+  .bill-meta { font-size:12px; color:var(--secondary-text-color); overflow-wrap:anywhere; }
   .factor-widget { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
   .factor-widget select { max-width:100%; }
   .factor-widget input { width:7em; min-width:0; }

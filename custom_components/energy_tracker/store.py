@@ -92,6 +92,8 @@ BILL_FIELDS = (
     "z_number",
     # annual | interim | final; None: suggested automatically
     "kind",
+    # supplier of the bill; None: derived from the contracts
+    "provider",
     "note",
 )
 

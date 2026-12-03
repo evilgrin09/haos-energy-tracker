@@ -796,20 +796,27 @@ def compare_bill(
         else:
             # converted day by day with the factors of the tariffs
             own_consumption = own["consumption_billing_unit"]
-    has_cost = own["cost_coverage"] > 0
+    # costs and result are only comparable if tariffs cover (almost) the whole
+    # period: with a partial coverage the own costs are far too low
+    has_cost = own["cost_coverage"] >= COST_COMPARE_MIN_COVERAGE
     bill_balance = bill_result(bill)
     return {
         "consumption": deviation(_float(bill.get("consumption")), own_consumption),
         "total_cost": deviation(_float(bill.get("total_cost")), own["total_cost"] if has_cost else None),
-        # advances are only compared if payments were due in the period according to the contract
+        # advances are only compared together with the costs and if payments
+        # were due in the period according to the contract
         "advances": deviation(
-            _float(bill.get("advances_paid")), own["advance_total"] if own["payments"] else None
+            _float(bill.get("advances_paid")),
+            own["advance_total"] if own["payments"] and has_cost else None,
         ),
         "balance": deviation(bill_balance, own["balance"] if has_cost else None),
         "cost_coverage": own["cost_coverage"],
         "plausibility": plausibility,
     }
 
+
+# Costs and result of a bill are compared only with this tariff coverage.
+COST_COMPARE_MIN_COVERAGE = 0.99
 
 # A billed consumption that differs more than this from the own readings is
 # reported (the bill can still be saved).
@@ -959,35 +966,62 @@ ANNUAL_MIN_DAYS = 300
 FINAL_MAX_GAP_DAYS = 14
 
 
+def tariff_for_period(tariffs: Iterable[Tariff], start: date, end: date) -> Tariff | None:
+    """Contract covering the largest part of a period (None: no overlap)."""
+    best: Tariff | None = None
+    best_days = 0
+    for tariff in tariffs:
+        first = max(start, tariff.start)
+        last = min(end, tariff.end or end)
+        days = (last - first).days + 1
+        if days > best_days:
+            best, best_days = tariff, days
+    return best
+
+
+def bill_provider(bill: dict[str, Any], tariffs: Iterable[Tariff]) -> tuple[str | None, bool]:
+    """Supplier of a bill: (name, derived).
+
+    The supplier entered at the bill, otherwise the one of the contract that
+    covers the largest part of the bill period (derived=True), else None.
+    """
+    entered = str(bill.get("provider") or "").strip()
+    if entered:
+        return entered, False
+    tariff = tariff_for_period(tariffs, parse_date(bill["start_date"]), parse_date(bill["end_date"]))
+    name = (tariff.provider or "").strip() if tariff else ""
+    return (name, True) if name else (None, False)
+
+
 def suggest_bill_kind(
     bill: dict[str, Any], bills: Iterable[dict[str, Any]], tariffs: Iterable[Tariff]
 ) -> str:
     """Suggested kind of a bill: final, interim or annual.
 
-    Final bill: the next contract or bill (at most 14 days later) belongs to
-    another supplier.  Interim bill: period shorter than 300 days.
+    Final bill: the next contract or bill (starting at most 14 days after the
+    end) belongs to another supplier (supplier of the bills: entered or
+    derived from the contracts).  Interim bill: period shorter than 300 days.
     """
     tariffs = list(tariffs)
     start = parse_date(bill["start_date"])
     end = parse_date(bill["end_date"])
 
-    def provider_at(d: date) -> str:
-        tariff = find_tariff(tariffs, d)
-        return (tariff.provider or "").strip().lower() if tariff else ""
+    def norm(name: str | None) -> str:
+        return (name or "").strip().lower()
 
-    own = provider_at(end) or provider_at(start)
+    own = norm(bill_provider(bill, tariffs)[0])
     if own:
         # what follows next: a contract or another bill starting soon after the end
-        following = [t.start for t in tariffs if t.start > end]
+        following: list[tuple[date, str]] = [(t.start, norm(t.provider)) for t in tariffs if t.start > end]
         following += [
-            parse_date(b["start_date"])
+            (parse_date(b["start_date"]), norm(bill_provider(b, tariffs)[0]))
             for b in bills
             if b.get("id") != bill.get("id") and parse_date(b["start_date"]) > end
         ]
         if following:
-            next_start = min(following)
-            other = provider_at(next_start)
-            if next_start <= end + timedelta(days=FINAL_MAX_GAP_DAYS) and other and other != own:
+            next_start = min(day for day, _name in following)
+            others = {name for day, name in following if day == next_start and name}
+            if next_start <= end + timedelta(days=FINAL_MAX_GAP_DAYS) and others and own not in others:
                 return KIND_FINAL
     if (end - start).days + 1 < ANNUAL_MIN_DAYS:
         return KIND_INTERIM

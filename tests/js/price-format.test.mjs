@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  contractForPeriod,
+  providerSuggestions,
   billingUnit,
   changeStatus,
   formatPrice,
@@ -154,4 +156,24 @@ test("consumption suggested from the meter readings", () => {
   assert.equal(suggestConsumption({ readingStart: 1000, readingEnd: 1730, unit: "billing" }), null);
   assert.equal(suggestConsumption({ readingStart: 1730, readingEnd: 1000 }), null);
   assert.equal(suggestConsumption({ readingStart: "", readingEnd: 1000 }), null);
+});
+
+test("contractForPeriod: contract covering the largest part of the period", () => {
+  const contracts = [
+    { id: "a", provider: "Supplier A", start_date: "2024-01-01", end_date: "2025-03-31" },
+    { id: "b", provider: "Supplier B", start_date: "2025-04-01", end_date: null },
+  ];
+  assert.equal(contractForPeriod(contracts, "2025-01-01", "2025-12-31").id, "b");
+  assert.equal(contractForPeriod(contracts, "2024-06-01", "2025-05-31").id, "a");
+  assert.equal(contractForPeriod(contracts.slice(0, 1), "2025-06-01", "2025-07-01"), null);
+  assert.equal(contractForPeriod(contracts, "2025-07-01", "2025-06-01"), null);
+  assert.equal(contractForPeriod(contracts, "", "2025-06-01"), null);
+});
+
+test("providerSuggestions: unique suppliers of contracts and bills", () => {
+  const list = providerSuggestions(
+    [{ provider: "Supplier B" }, { provider: "" }, { provider: null }],
+    [{ provider: " supplier b " }, { provider: "Supplier A" }, {}]
+  );
+  assert.deepEqual(list, ["Supplier A", "Supplier B"]);
 });
