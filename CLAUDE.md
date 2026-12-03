@@ -1,7 +1,7 @@
 # Energy Tracker (Home Assistant) – Projektstand
 
 Custom Integration `energy_tracker` (HACS) mit eigenem Sidebar-Panel: Zählerstände erfassen,
-Verbrauch/Kosten auswerten, Abrechnung prognostizieren. Aktuelle Version: **0.7.0**,
+Verbrauch/Kosten auswerten, Abrechnung prognostizieren. Aktuelle Version: **0.7.1**,
 Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
 
 ## 1. Architektur (`custom_components/energy_tracker/`)
@@ -25,7 +25,8 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
 - `config_flow.py` – Panel-Optionen, AI-Task-Entität, Erinnerungsoptionen (Options-Flow).
 - `frontend/energy-tracker-panel.js` – Web Component ohne Build/Bibliotheken, eigene SVG-Charts.
 - `frontend/price-format.js` – reine Funktionen ct↔€, Parsing, Plausibilität, Sortierung/Status.
-- `frontend/photo-utils.js` – reine Funktionen EXIF-Datum, Fotodatum, Plausibilität Foto-Zeilen.
+- `frontend/photo-utils.js` – reine Funktionen EXIF-Datum, Fotodatum, Plausibilität Foto-Zeilen,
+  Zustand des Prüfablaufs (Schritte bestätigt/übersprungen/gespeichert, Zusammenfassung).
 - Panel importiert die Module mit `?v=<manifest-version>` (Cache); Test prüft die Version.
 
 ## 2. Datenmodell (Store `energy_tracker.data`, **STORAGE_VERSION = 4**)
@@ -72,6 +73,8 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
   Wiederholung erst nach Intervall; Zustand im eigenen Store (kein Doppel-Push nach Neustart).
 - Fotos: EXIF-Datum vor dem Verkleinern lesen; eine Anfrage pro Foto; nie ungefragt speichern;
   Archiv `media/energy_tracker/<träger>/<jahr>/<monat>/<yyyymmdd>-<träger>[-zähler].jpg`.
+- Foto-Prüfung: ein Foto pro Schritt (object-fit contain, Zoom), Zusammenfassung, erst dort
+  „Alle speichern“. Zoom auf das Zählwerk per KI-Bounding-Box bewusst nicht umgesetzt (unzuverlässig).
 
 ## 4. Arbeitsweise
 
@@ -110,3 +113,5 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
 - 0.6.2 Mehrere Abrechnungen pro Jahr, 45-Tage-Hochrechnung, Plausibilitätsprüfung Abrechnung.
 - 0.6.3 Panel: Preise in ct/kWh, beliebig viele Änderungszeilen, neueste zuerst, Badges.
 - 0.7.0 Ablese-Erinnerung + binary_sensor, Mehrfach-Foto-Upload, Summenkorrektur, Device-API.
+- 0.7.1 Foto-Upload: Prüfung Schritt für Schritt (großes Foto mit Zoom) + Zusammenfassung; Foto bleibt
+  bei fehlgeschlagener Erkennung erhalten.

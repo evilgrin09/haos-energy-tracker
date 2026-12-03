@@ -3,10 +3,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  REVIEW_SUMMARY,
   checkPhotoRows,
+  confirmStep,
+  confirmedIndexes,
+  createReview,
   exifDate,
   exifDateToIso,
+  isSummary,
+  markSaved,
+  needsCancelConfirmation,
+  openStep,
   photoDate,
+  previousIndex,
+  previousStep,
+  reviewCounts,
+  skipStep,
+  validateStep,
 } from "../../custom_components/energy_tracker/frontend/photo-utils.js";
 
 /** Build a minimal JPEG with an EXIF block (IFD0 DateTime + Exif IFD DateTimeOriginal). */
@@ -132,4 +145,121 @@ test("existing reading on the same day and duplicate photos", () => {
     ]),
     [["duplicate"], ["duplicate"], []]
   );
+});
+
+test("a meter replacement is not compared with the old meter", () => {
+  // the new meter starts low: no "lower than previous", no "unusual"
+  assert.deepEqual(codes([{ meter_id: "gas", date: "2026-11-16", value: 3, reset: true }]), [[]]);
+  // an existing ordinary reading on the same day is no conflict for a replacement
+  assert.deepEqual(codes([{ meter_id: "gas", date: "2026-11-01", value: 2, reset: true }]), [[]]);
+  // reading and replacement on the same day are no duplicates
+  assert.deepEqual(
+    codes([
+      { meter_id: "water", date: "2026-11-21", value: 56 },
+      { meter_id: "water", date: "2026-11-21", value: 1, reset: true },
+    ]),
+    [[], []]
+  );
+});
+
+// --- review steps ---------------------------------------------------------
+
+test("review walks through the photos and ends with the summary", () => {
+  let r = createReview(3);
+  assert.equal(r.current, 0);
+  assert.equal(previousIndex(r), null);
+  r = confirmStep(r);
+  assert.equal(r.current, 1);
+  r = skipStep(r);
+  assert.equal(r.current, 2);
+  r = confirmStep(r);
+  assert.ok(isSummary(r));
+  assert.deepEqual(r.decisions, ["confirmed", "skipped", "confirmed"]);
+  assert.deepEqual(confirmedIndexes(r), [0, 2]);
+  assert.deepEqual(reviewCounts(r), { open: 0, confirmed: 2, skipped: 1, saved: 0 });
+});
+
+test("review functions do not change their argument", () => {
+  const r = createReview(2);
+  const copy = structuredClone(r);
+  confirmStep(r);
+  skipStep(r);
+  previousStep(r);
+  openStep(r, 1);
+  markSaved(r, [0]);
+  assert.deepEqual(r, copy);
+});
+
+test("back goes to the previous photo, from the summary to the last one", () => {
+  let r = createReview(3);
+  r = confirmStep(confirmStep(r));
+  assert.equal(r.current, 2);
+  r = previousStep(r);
+  assert.equal(r.current, 1);
+  assert.equal(r.decisions[1], "confirmed"); // going back keeps the decision
+  r = previousStep(previousStep(r));
+  assert.equal(r.current, 0); // nothing before the first photo
+  r = confirmStep(confirmStep(confirmStep(r)));
+  assert.ok(isSummary(r));
+  r = previousStep(r);
+  assert.equal(r.current, 2);
+});
+
+test("a step opened from the summary returns to the summary", () => {
+  let r = createReview(3);
+  r = confirmStep(confirmStep(confirmStep(r)));
+  r = openStep(r, 0);
+  assert.equal(r.current, 0);
+  assert.equal(r.fromSummary, true);
+  r = skipStep(r);
+  assert.ok(isSummary(r));
+  assert.equal(r.decisions[0], "skipped");
+  assert.equal(r.fromSummary, false);
+  // back from a step opened from the summary is a normal back step
+  r = previousStep(openStep(r, 2));
+  assert.equal(r.current, 1);
+  assert.equal(r.fromSummary, false);
+  assert.equal(confirmStep(r).current, 2);
+});
+
+test("an empty review starts with the summary", () => {
+  const r = createReview(0);
+  assert.ok(isSummary(r));
+  assert.equal(r.current, REVIEW_SUMMARY);
+  assert.equal(previousIndex(r), null);
+  assert.equal(previousStep(r), r);
+  assert.equal(confirmStep(r), r);
+});
+
+test("saved photos are left out of navigation and cannot be opened", () => {
+  let r = createReview(3);
+  r = confirmStep(confirmStep(confirmStep(r)));
+  r = markSaved(r, [0, 2]);
+  assert.deepEqual(confirmedIndexes(r), [1]);
+  assert.equal(openStep(r, 0), r);
+  assert.equal(openStep(r, 5), r);
+  assert.equal(previousStep(r).current, 1);
+  r = openStep(r, 1);
+  assert.equal(previousIndex(r), null);
+  assert.ok(isSummary(confirmStep(r)));
+});
+
+test("cancel asks only when confirmed values would be lost", () => {
+  let r = createReview(2);
+  assert.equal(needsCancelConfirmation(null), false);
+  assert.equal(needsCancelConfirmation(r), false);
+  r = skipStep(r);
+  assert.equal(needsCancelConfirmation(r), false);
+  r = confirmStep(r);
+  assert.equal(needsCancelConfirmation(r), true);
+  assert.equal(needsCancelConfirmation(markSaved(r, [1])), false);
+});
+
+test("validateStep lists missing and invalid fields", () => {
+  const today = "2026-12-03";
+  assert.deepEqual(validateStep({ meter_id: "m1", date: "2026-12-01", value: 12.5 }, today), []);
+  assert.deepEqual(validateStep({ meter_id: "m1", date: "2026-12-01", value: 0 }, today), []);
+  assert.deepEqual(validateStep({ meter_id: "", date: "", value: undefined }, today), ["meter", "date", "value"]);
+  assert.deepEqual(validateStep({ meter_id: "m1", date: "2026-12-04", value: NaN }, today), ["date_future", "value"]);
+  assert.deepEqual(validateStep({ meter_id: "m1", date: "2026-12-01", value: -1 }, today), ["value"]);
 });

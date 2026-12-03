@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "energy_tracker"
 NAME = "Energy Tracker"
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 
 STORAGE_KEY = f"{DOMAIN}.data"
 STORAGE_VERSION = 4

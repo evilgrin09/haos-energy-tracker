@@ -15,8 +15,24 @@ import {
   priceInputValue,
   priceUnitLabel,
   usesCent,
-} from "./price-format.js?v=0.7.0";
-import { checkPhotoRows, exifDate, photoDate } from "./photo-utils.js?v=0.7.0";
+} from "./price-format.js?v=0.7.1";
+import {
+  checkPhotoRows,
+  confirmStep,
+  confirmedIndexes,
+  createReview,
+  exifDate,
+  isSummary,
+  markSaved,
+  needsCancelConfirmation,
+  openStep,
+  photoDate,
+  previousIndex,
+  previousStep,
+  reviewCounts,
+  skipStep,
+  validateStep,
+} from "./photo-utils.js?v=0.7.1";
 
 const DOMAIN = "energy_tracker";
 
@@ -349,13 +365,34 @@ const STRINGS = {
     photo_button: "Fotos hinzufügen",
     batch_title: "Zählerstände aus Fotos",
     batch_progress: "Foto {done} von {total} wird ausgewertet …",
-    batch_done: "{total} Fotos ausgewertet",
-    batch_save: "Alle übernehmen ({n})",
+    review_step: "Foto {n} von {total}",
+    review_confirm: "Bestätigen",
+    review_skip: "Überspringen",
+    review_back: "Zurück",
+    review_summary: "Zusammenfassung",
+    review_counts: "{confirmed} bestätigt, {skipped} übersprungen",
+    review_save_all: "Alle speichern ({n})",
+    review_edit_hint: "Zum Ändern auf eine Zeile tippen. Gespeichert wird erst mit „Alle speichern“.",
+    review_cancel_question: "Bereits bestätigte Werte werden nicht gespeichert. Wirklich abbrechen?",
+    review_number: "Erkannte Zählernummer: {number}",
+    review_no_number: "Keine Zählernummer erkannt",
+    no_meter_chosen: "kein Zähler gewählt",
+    zoom_hint: "Zoomen: Mausrad, Klick, Doppeltipp oder zwei Finger; im gezoomten Bild verschieben",
+    zoom_in: "Vergrößern",
+    zoom_out: "Verkleinern",
+    zoom_fit: "Ganzes Foto",
+    status_open: "nicht geprüft",
+    status_confirmed: "bestätigt",
+    status_skipped: "übersprungen",
+    status_saved: "gespeichert",
+    status_replace: "bestätigt, ersetzt vorhandene Ablesung",
+    status_exists_skip: "schon vorhanden, wird nicht gespeichert",
+    step_error_meter: "Bitte Zähler wählen.",
+    step_error_date: "Bitte Datum angeben.",
+    step_error_date_future: "Das Datum liegt in der Zukunft.",
+    step_error_value: "Bitte Zählerstand eintragen.",
     batch_saved: "{n} Ablesungen gespeichert",
     batch_errors: "{n} Ablesungen nicht gespeichert, siehe Hinweise",
-    batch_skipped: "{n} übersprungen",
-    batch_take: "Übernehmen",
-    batch_photo: "Foto",
     photo_unsupported: "„{name}“ kann dieser Browser nicht lesen (z. B. HEIC). Bitte das Foto als JPEG speichern oder in der Kamera-App „Maximale Kompatibilität“ einstellen.",
     photo_failed: "Nicht automatisch erkannt: {message} Zähler und Stand können von Hand eingetragen werden.",
     date_from_file: "Datum aus Dateidatum",
@@ -715,13 +752,34 @@ const STRINGS = {
     photo_button: "Add photos",
     batch_title: "Readings from photos",
     batch_progress: "Analysing photo {done} of {total} …",
-    batch_done: "{total} photos analysed",
-    batch_save: "Take over all ({n})",
+    review_step: "Photo {n} of {total}",
+    review_confirm: "Confirm",
+    review_skip: "Skip",
+    review_back: "Back",
+    review_summary: "Summary",
+    review_counts: "{confirmed} confirmed, {skipped} skipped",
+    review_save_all: "Save all ({n})",
+    review_edit_hint: "Tap a row to change it. Nothing is stored before “Save all”.",
+    review_cancel_question: "Confirmed values will not be saved. Cancel anyway?",
+    review_number: "Recognised meter number: {number}",
+    review_no_number: "No meter number recognised",
+    no_meter_chosen: "no meter chosen",
+    zoom_hint: "Zoom: mouse wheel, click, double tap or two fingers; drag to move the zoomed photo",
+    zoom_in: "Zoom in",
+    zoom_out: "Zoom out",
+    zoom_fit: "Whole photo",
+    status_open: "not checked",
+    status_confirmed: "confirmed",
+    status_skipped: "skipped",
+    status_saved: "saved",
+    status_replace: "confirmed, replaces the existing reading",
+    status_exists_skip: "already exists, will not be saved",
+    step_error_meter: "Please choose a meter.",
+    step_error_date: "Please enter a date.",
+    step_error_date_future: "The date is in the future.",
+    step_error_value: "Please enter the reading.",
     batch_saved: "{n} readings saved",
     batch_errors: "{n} readings not saved, see hints",
-    batch_skipped: "{n} skipped",
-    batch_take: "Take over",
-    batch_photo: "Photo",
     photo_unsupported: "This browser cannot read “{name}” (e.g. HEIC). Please save the photo as JPEG or set “Most compatible” in the camera settings.",
     photo_failed: "Not recognised automatically: {message} Meter and reading can be entered by hand.",
     date_from_file: "Date from the file date",
@@ -1381,6 +1439,7 @@ class EnergyTrackerPanel extends HTMLElement {
     root.addEventListener("click", (ev) => this._onClick(ev));
     root.addEventListener("change", (ev) => this._onChange(ev));
     root.addEventListener("submit", (ev) => this._onSubmit(ev));
+    root.addEventListener("keydown", (ev) => this._onBatchKey(ev));
     root.addEventListener("mousemove", (ev) => this._onHover(ev));
     root.addEventListener("mouseleave", () => this._hideTooltip(), true);
   }
@@ -1459,24 +1518,34 @@ class EnergyTrackerPanel extends HTMLElement {
         index,
         name: file.name,
         status: "pending",
-        include: false,
         meter_id: "",
         date: today,
         value: "",
+        reset: false,
         existing: "skip",
       })),
     };
     this._batch = batch;
+    this._zoom = null;
     this._renderBatch();
     // one photo after the other, one request per photo
     for (let i = 0; i < files.length; i++) {
       if (this._batch !== batch) return; // cancelled
-      await this._processPhoto(files[i], batch.rows[i]);
+      const row = batch.rows[i];
+      await this._processPhoto(files[i], row);
+      if (this._batch !== batch) {
+        // cancelled while this photo was being analysed
+        if (row.photo_id) this._ws("photo/discard", { photo_id: row.photo_id }).catch(() => {});
+        if (row.thumb) URL.revokeObjectURL(row.thumb);
+        return;
+      }
       batch.done = i + 1;
-      if (this._batch === batch) this._renderBatch();
+      this._renderBatch();
     }
     batch.busy = false;
-    if (this._batch === batch) this._renderBatch();
+    // then check one photo after the other
+    batch.review = createReview(batch.rows.length);
+    this._renderBatch();
   }
 
   async _processPhoto(file, row) {
@@ -1515,19 +1584,21 @@ class EnergyTrackerPanel extends HTMLElement {
       row.match = body.match;
       row.number = body.meter_number || "";
       row.value = body.value === null || body.value === undefined ? "" : this._plain(body.value);
-      row.include = Boolean(row.meter_id && row.value !== "");
     } catch (err) {
       row.status = "failed";
+      row.photo_id = err.photo_id || null; // kept for manual entry
       row.message = this._t("photo_failed", { message: this._errorText(err) });
     }
   }
 
   _batchHints() {
-    const rows = this._batch.rows.map((row) => ({
-      meter_id: row.status === "unsupported" ? "" : row.meter_id,
+    const review = this._batch.review;
+    const rows = this._batch.rows.map((row, i) => ({
+      meter_id: row.meter_id,
       date: row.date,
       value: parseNum(row.value),
-      include: row.include,
+      reset: row.reset,
+      include: !review || !["skipped", "saved"].includes(review.decisions[i]),
     }));
     const average = Object.fromEntries((this._overview || []).map((o) => [o.meter.id, o.average_daily]));
     return checkPhotoRows(rows, this._data.readings, average);
@@ -1563,153 +1634,424 @@ class EnergyTrackerPanel extends HTMLElement {
       if (!this._photo) host.innerHTML = "";
       return;
     }
-    const scroll = host.querySelector(".modal")?.scrollTop || 0;
+    let html;
+    if (!batch.review) html = this._batchProgressHtml();
+    else if (isSummary(batch.review)) html = this._batchSummaryHtml();
+    else html = this._batchStepHtml(batch.review.current);
+    host.innerHTML = `<div class="modal-backdrop review"><div class="modal card review-modal">${html}</div></div>`;
+    if (batch.review && !isSummary(batch.review)) {
+      this._setupZoom(host.querySelector(".zoom-box"), batch.review.current);
+      this._updateStep();
+      if (!this._narrow && window.matchMedia?.("(pointer: fine)").matches) {
+        host.querySelector(".value-big")?.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  _batchProgressHtml() {
+    const batch = this._batch;
+    return `<div class="review-head"><div class="card-title">${esc(this._t("batch_title"))}</div></div>
+      <div class="photo-status"><div class="spinner"></div>${esc(this._t("batch_progress", { done: Math.min(batch.done + 1, batch.total), total: batch.total }))}</div>
+      <div class="progress"><div style="width:${(batch.done / batch.total) * 100}%"></div></div>
+      <div class="buttons end"><button type="button" class="flat" data-action="batch-close">${esc(this._t("cancel"))}</button></div>`;
+  }
+
+  _batchStepHtml(index) {
+    const batch = this._batch;
+    const row = batch.rows[index];
+    const attr = (field) => `data-bind="batch" data-idx="${index}" data-field="${field}"`;
+    const photo = row.thumb
+      ? `<div class="zoom-box" title="${esc(this._t("zoom_hint"))}">
+          <img class="zoom-img" src="${row.thumb}" alt="${esc(row.name)}" draggable="false">
+          <div class="zoom-tools">
+            <button type="button" class="zoom-button" data-zoom="in" title="${esc(this._t("zoom_in"))}"><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button>
+            <button type="button" class="zoom-button" data-zoom="out" title="${esc(this._t("zoom_out"))}"><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button>
+            <button type="button" class="zoom-button" data-zoom="fit" title="${esc(this._t("zoom_fit"))}"><ha-icon icon="mdi:fit-to-screen-outline"></ha-icon></button>
+          </div></div>`
+      : `<div class="zoom-box no-photo"><div class="notice bad">${esc(row.message || "")}</div></div>`;
+    const number = row.number
+      ? this._t("review_number", { number: row.number })
+      : row.status === "ready"
+        ? this._t("review_no_number")
+        : "";
+    const prev = previousIndex(batch.review) !== null;
+    return `<div class="review-head">
+        <div class="grow"><div class="card-title">${esc(this._t("review_step", { n: index + 1, total: batch.rows.length }))}<span class="step-meter"></span></div></div>
+        <button type="button" class="icon" data-action="batch-close" title="${esc(this._t("cancel"))}"><ha-icon icon="mdi:close"></ha-icon></button>
+      </div>
+      <div class="review-body">
+        ${photo}
+        <div class="review-fields">
+          <label class="field value-field"><span>${esc(this._t("value"))}</span>
+            <span class="value-line"><input type="text" inputmode="decimal" autocomplete="off" class="value-big" ${attr("value")} value="${esc(row.value)}"><span class="unit"></span></span>
+          </label>
+          ${number ? `<div class="muted recognised-number">${esc(number)}</div>` : ""}
+          <div class="review-grid">
+            <label class="field"><span>${esc(this._t("meter"))}</span>
+              <select ${attr("meter_id")}><option value="">${esc(this._t("choose"))}</option>
+              ${this._data.meters.map((m) => `<option value="${m.id}" ${m.id === row.meter_id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></label>
+            <label class="field"><span>${esc(this._t("date"))}</span>
+              <input type="date" ${attr("date")} value="${esc(row.date)}" max="${esc(this._data.today)}"></label>
+          </div>
+          <label class="check"><input type="checkbox" ${attr("reset")} ${row.reset ? "checked" : ""}> ${esc(this._t("meter_replaced"))}</label>
+          <div class="step-hints"></div>
+        </div>
+      </div>
+      <div class="review-buttons">
+        <button type="button" class="flat" data-action="review-back" ${prev ? "" : "disabled"}>${esc(this._t("review_back"))}</button>
+        <span class="grow"></span>
+        <button type="button" class="flat" data-action="review-skip">${esc(this._t("review_skip"))}</button>
+        <button type="button" class="primary" data-action="review-confirm">${esc(this._t("review_confirm"))}</button>
+      </div>`;
+  }
+
+  /** Parts of the current step that depend on the entered values. */
+  _updateStep() {
+    const batch = this._batch;
+    const host = this.shadowRoot?.querySelector(".modal-host");
+    if (!batch?.review || isSummary(batch.review) || !host) return;
+    const index = batch.review.current;
+    const row = batch.rows[index];
+    const meter = this._meter(row.meter_id);
+    const unitEl = host.querySelector(".value-line .unit");
+    if (unitEl) unitEl.textContent = meter?.unit || "";
+    const title = host.querySelector(".step-meter");
+    if (title) title.textContent = meter ? ` · ${meter.name}` : "";
+    const notes = [];
+    if (row.status === "failed") notes.push(`<div class="notice warn">${esc(row.message)}</div>`);
+    if (row.status === "ready" && row.value === "") notes.push(`<div class="warn-text">${esc(this._t("photo_no_value"))}</div>`);
+    if (row.status === "ready" && (row.match === "partial" || row.match === "fuzzy")) {
+      notes.push(`<div class="warn-text">${esc(this._t("hint_match_similar", { number: row.number }))}</div>`);
+    }
+    if (row.status === "ready" && !row.meter_id) {
+      notes.push(`<div class="warn-text">${esc(row.number ? this._t("hint_match_none", { number: row.number }) : this._t("hint_no_number"))}</div>`);
+    }
+    const hints = this._batchHints()[index];
+    for (const hint of hints) {
+      if (hint.code === "exists") {
+        notes.push(`<div class="exists-choice"><span>${esc(this._hintText(hint, row))}:</span>
+          ${["skip", "replace"].map((v) => `<label class="check"><input type="radio" name="existing-${index}" data-bind="batch" data-idx="${index}" data-field="existing" value="${v}" ${row.existing === v ? "checked" : ""}> ${esc(this._t(`existing_${v}`))}</label>`).join("")}</div>`);
+      } else {
+        notes.push(`<div class="warn-text">${esc(this._hintText(hint, row))}</div>`);
+      }
+    }
+    if (row.date_source && row.date_source !== "exif") notes.push(`<div class="muted small">${esc(this._t(`date_from_${row.date_source}`))}</div>`);
+    if (row.error) notes.push(`<div class="notice bad">${esc(row.error)}</div>`);
+    const box = host.querySelector(".step-hints");
+    if (box) box.innerHTML = notes.join("");
+  }
+
+  _batchSummaryHtml() {
+    const batch = this._batch;
+    const review = batch.review;
     const hints = this._batchHints();
-    const selectable = (row) => row.status !== "unsupported" && row.status !== "pending" && row.status !== "saved";
-    const count = batch.rows.filter((row) => selectable(row) && row.include).length;
-    const attr = (row, field) => `data-bind="batch" data-idx="${row.index}" data-field="${field}"`;
-    const rows = batch.rows
+    const counts = reviewCounts(review);
+    const toSave = confirmedIndexes(review).filter((i) => !(hints[i].some((h) => h.code === "exists") && batch.rows[i].existing === "skip"));
+    const items = batch.rows
       .map((row, i) => {
-        const nr = `<td class="num muted">${i + 1}</td>`;
-        if (row.status === "pending") {
-          return `<tr>${nr}<td colspan="5" class="muted">${esc(row.name)} …</td></tr>`;
+        const decision = review.decisions[i];
+        const meter = this._meter(row.meter_id);
+        const exists = hints[i].some((h) => h.code === "exists");
+        let status = this._t(`status_${decision}`);
+        let cls = "";
+        if (decision === "confirmed" && exists) status = this._t(row.existing === "skip" ? "status_exists_skip" : "status_replace");
+        const warning = hints[i].find((h) => h.code !== "exists");
+        if (decision === "confirmed" && warning) {
+          status += ` · ${this._hintText(warning, row)}`;
+          cls = "warn-text";
         }
-        if (row.status === "unsupported") {
-          return `<tr class="gap-row">${nr}<td></td><td colspan="4"><div class="notice bad">${esc(row.message)}</div></td></tr>`;
+        if (row.error) {
+          status = row.error;
+          cls = "error-text";
         }
-        if (row.status === "saved") {
-          return `<tr class="saved-row">${nr}<td>${row.thumb ? `<img class="thumb" src="${row.thumb}" alt="">` : ""}</td>
-            <td colspan="4"><div class="notice good">${esc(this._t("saved"))}: ${esc(this._meter(row.meter_id)?.name || "")}, ${this._date(row.date)}, ${esc(row.value)}</div></td></tr>`;
-        }
-        const own = hints[i];
-        const exists = own.find((h) => h.code === "exists");
-        const notes = [];
-        if (row.status === "failed") notes.push(`<div class="warn-text">${esc(row.message)}</div>`);
-        if (row.status === "ready" && (row.match === "partial" || row.match === "fuzzy")) {
-          notes.push(`<div class="warn-text">${esc(this._t("hint_match_similar", { number: row.number }))}</div>`);
-        }
-        if (row.status === "ready" && !row.meter_id) {
-          notes.push(`<div class="warn-text">${esc(row.number ? this._t("hint_match_none", { number: row.number }) : this._t("hint_no_number"))}</div>`);
-        }
-        for (const hint of own) notes.push(`<div class="${hint.code === "exists" ? "" : "warn-text"}">${esc(this._hintText(hint, row))}</div>`);
-        if (exists) {
-          notes.push(`<select ${attr(row, "existing")}>${["skip", "replace"].map((v) => `<option value="${v}" ${row.existing === v ? "selected" : ""}>${esc(this._t(`existing_${v}`))}</option>`).join("")}</select>`);
-        }
-        if (row.date_source && row.date_source !== "exif") notes.push(`<div class="muted small">${esc(this._t(`date_from_${row.date_source}`))}</div>`);
-        if (row.error) notes.push(`<div class="notice bad">${esc(row.error)}</div>`);
-        const unit = this._meter(row.meter_id)?.unit || "";
-        return `<tr>${nr}
-          <td>${row.thumb ? `<img class="thumb" src="${row.thumb}" alt="" data-action="batch-zoom" data-idx="${row.index}">` : ""}</td>
-          <td><label class="check"><input type="checkbox" ${attr(row, "include")} ${row.include ? "checked" : ""}></label></td>
-          <td><select ${attr(row, "meter_id")}><option value="">${esc(this._t("choose"))}</option>
-            ${this._data.meters.map((m) => `<option value="${m.id}" ${m.id === row.meter_id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
-            <input type="date" ${attr(row, "date")} value="${esc(row.date)}" max="${esc(this._data.today)}"></td>
-          <td><input type="text" inputmode="decimal" class="value-input" ${attr(row, "value")} value="${esc(row.value)}"> <span class="muted">${esc(unit)}</span></td>
-          <td class="wrap hints">${notes.join("")}</td></tr>`;
+        const value = row.value !== "" ? `${esc(row.value)} ${esc(meter?.unit || "")}` : "–";
+        const content = `<span class="sum-nr">${i + 1}</span>
+          <span class="sum-main"><strong>${esc(meter?.name || this._t("no_meter_chosen"))}</strong><span class="muted">${row.date ? this._date(row.date) : ""}</span></span>
+          <span class="sum-value">${value}</span>
+          <span class="sum-status ${cls}">${row.reset ? `${esc(this._t("replaced_short"))} · ` : ""}${esc(status)}</span>`;
+        const rowCls = `sum-row decision-${decision}`;
+        return decision === "saved"
+          ? `<li class="${rowCls}"><div class="sum-item">${content}</div></li>`
+          : `<li class="${rowCls}"><button type="button" class="sum-item" data-action="review-open" data-idx="${i}">${content}</button></li>`;
       })
       .join("");
-    const progress = batch.busy
-      ? `<div class="photo-status"><div class="spinner"></div>${esc(this._t("batch_progress", { done: Math.min(batch.done + 1, batch.total), total: batch.total }))}</div>
-         <div class="progress"><div style="width:${(batch.done / batch.total) * 100}%"></div></div>`
-      : `<div class="muted">${esc(this._t("batch_done", { total: batch.total }))}</div>`;
-    host.innerHTML = `<div class="modal-backdrop"><div class="modal card batch-modal">
-      <div class="card-title">${esc(this._t("batch_title"))}</div>
-      ${progress}
+    return `<div class="review-head">
+        <div class="grow"><div class="card-title">${esc(this._t("review_summary"))}</div>
+          <div class="muted">${esc(this._t("review_counts", { confirmed: counts.confirmed, skipped: counts.skipped }))}</div></div>
+        <button type="button" class="icon" data-action="batch-close" title="${esc(this._t("cancel"))}"><ha-icon icon="mdi:close"></ha-icon></button>
+      </div>
       ${batch.summary ? `<div class="notice ${batch.summary.errors ? "warn" : "good"}">${esc(batch.summary.text)}</div>` : ""}
-      <div class="table-wrap"><table class="batch-table"><thead><tr><th>#</th><th>${esc(this._t("batch_photo"))}</th><th>${esc(this._t("batch_take"))}</th>
-        <th>${esc(this._t("meter"))} / ${esc(this._t("date"))}</th><th>${esc(this._t("value"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-      <div class="buttons end">
-        <button type="button" class="flat" data-action="batch-close">${esc(this._t(batch.rows.some((r) => r.status === "saved") ? "close" : "cancel"))}</button>
-        <button type="button" class="primary" data-action="batch-save" ${batch.busy || !count ? "disabled" : ""}>${esc(this._t("batch_save", { n: count }))}</button>
-      </div></div></div>`;
-    const modal = host.querySelector(".modal");
-    if (modal) modal.scrollTop = scroll;
+      <ul class="sum-list">${items}</ul>
+      <div class="hint">${esc(this._t("review_edit_hint"))}</div>
+      <div class="review-buttons">
+        <button type="button" class="flat" data-action="review-back" ${previousIndex(review) !== null && !batch.busy ? "" : "disabled"}>${esc(this._t("review_back"))}</button>
+        <span class="grow"></span>
+        <button type="button" class="flat" data-action="batch-close">${esc(this._t(counts.saved ? "close" : "cancel"))}</button>
+        <button type="button" class="primary" data-action="batch-save" ${batch.busy || !toSave.length ? "disabled" : ""}>${esc(this._t("review_save_all", { n: toSave.length }))}</button>
+      </div>`;
+  }
+
+  /** Take the values of the fields of the current step (also without change event). */
+  _readStepFields() {
+    const host = this.shadowRoot?.querySelector(".modal-host");
+    const batch = this._batch;
+    if (!host || !batch?.review || isSummary(batch.review)) return;
+    const row = batch.rows[batch.review.current];
+    for (const el of host.querySelectorAll('[data-bind="batch"]')) {
+      const field = el.dataset.field;
+      if (field === "reset") row.reset = el.checked;
+      else if (field === "existing") {
+        if (el.checked) row.existing = el.value;
+      } else row[field] = el.value;
+    }
   }
 
   _onBatchChange(el) {
     const row = this._batch?.rows[Number(el.dataset.idx)];
     if (!row) return;
     const field = el.dataset.field;
-    row[field] = field === "include" ? el.checked : el.value;
-    if (field === "meter_id" && row.meter_id && row.value !== "") row.include = true;
+    if (field === "reset") row.reset = el.checked;
+    else row[field] = el.value;
+    row.error = null;
+    this._updateStep();
+  }
+
+  _reviewAction(action, index) {
+    const batch = this._batch;
+    if (!batch?.review || batch.busy) return;
+    let review = batch.review;
+    if (!isSummary(review)) this._readStepFields();
+    if (action === "confirm") {
+      const row = batch.rows[review.current];
+      const errors = validateStep({ meter_id: row.meter_id, date: row.date, value: parseNum(row.value) }, this._data.today);
+      if (errors.length) {
+        row.error = errors.map((e) => this._t(`step_error_${e}`)).join(" ");
+        this._updateStep();
+        this.shadowRoot.querySelector(".modal-host .step-hints .notice.bad")?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      row.error = null;
+      review = confirmStep(review);
+    } else if (action === "skip") {
+      batch.rows[review.current].error = null;
+      review = skipStep(review);
+    } else if (action === "back") review = previousStep(review);
+    else if (action === "open") review = openStep(review, index);
+    if (review === batch.review) return;
+    batch.review = review;
+    this._zoom = null;
     this._renderBatch();
+    this.shadowRoot.querySelector(".modal-host .modal")?.scrollTo?.(0, 0);
+  }
+
+  _onBatchKey(ev) {
+    if (ev.key !== "Enter" || ev.isComposing || !this._batch?.review || isSummary(this._batch.review)) return;
+    const el = ev.composedPath()[0];
+    if (!el?.closest?.(".review-modal") || el.tagName === "BUTTON" || el.tagName === "TEXTAREA") return;
+    ev.preventDefault();
+    this._reviewAction("confirm");
+  }
+
+  /* zoom of the photo in a review step: wheel / click (mouse), pinch / double tap (touch), drag to move */
+
+  _setupZoom(box, index) {
+    if (!box) return;
+    const img = box.querySelector(".zoom-img");
+    if (!img) return;
+    const MAX = 6;
+    const z = this._zoom?.index === index ? this._zoom : { index, scale: 1, x: 0, y: 0 };
+    this._zoom = z;
+    const clamp = () => {
+      const w = box.clientWidth;
+      const h = box.clientHeight;
+      z.scale = Math.min(MAX, Math.max(1, z.scale));
+      z.x = Math.min(0, Math.max(w - w * z.scale, z.x));
+      z.y = Math.min(0, Math.max(h - h * z.scale, z.y));
+      img.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.scale})`;
+      box.classList.toggle("zoomed", z.scale > 1.01);
+    };
+    // zoom to `scale` keeping the point (px, py) of the box in place
+    const zoomAt = (scale, px, py) => {
+      const next = Math.min(MAX, Math.max(1, scale));
+      z.x = px - ((px - z.x) / z.scale) * next;
+      z.y = py - ((py - z.y) / z.scale) * next;
+      z.scale = next;
+      clamp();
+    };
+    const local = (ev) => {
+      const rect = box.getBoundingClientRect();
+      return [ev.clientX - rect.left, ev.clientY - rect.top];
+    };
+    const toggle = (px, py) => (z.scale > 1.01 ? zoomAt(1, px, py) : zoomAt(2.5, px, py));
+    clamp();
+    box.addEventListener(
+      "wheel",
+      (ev) => {
+        ev.preventDefault();
+        const [px, py] = local(ev);
+        zoomAt(z.scale * Math.exp(-ev.deltaY * (ev.deltaMode === 1 ? 0.05 : 0.0015)), px, py);
+      },
+      { passive: false }
+    );
+    box.addEventListener("click", (ev) => {
+      const button = ev.target.closest?.(".zoom-button");
+      if (!button) return;
+      ev.stopPropagation();
+      const w = box.clientWidth / 2;
+      const h = box.clientHeight / 2;
+      if (button.dataset.zoom === "in") zoomAt(z.scale * 1.6, w, h);
+      else if (button.dataset.zoom === "out") zoomAt(z.scale / 1.6, w, h);
+      else zoomAt(1, w, h);
+    });
+    const pointers = new Map();
+    let start = null; // gesture start
+    let lastTap = 0;
+    box.addEventListener("pointerdown", (ev) => {
+      if (ev.target.closest?.(".zoom-button")) return;
+      box.setPointerCapture?.(ev.pointerId);
+      pointers.set(ev.pointerId, local(ev));
+      const pts = [...pointers.values()];
+      if (pts.length === 1) {
+        start = { mode: "pan", px: pts[0][0], py: pts[0][1], x: z.x, y: z.y, moved: false, type: ev.pointerType };
+      } else if (pts.length === 2) {
+        const [a, b] = pts;
+        start = {
+          mode: "pinch",
+          dist: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1,
+          scale: z.scale,
+          mx: (a[0] + b[0]) / 2,
+          my: (a[1] + b[1]) / 2,
+          x: z.x,
+          y: z.y,
+          moved: true,
+        };
+      }
+    });
+    box.addEventListener("pointermove", (ev) => {
+      if (!pointers.has(ev.pointerId) || !start) return;
+      pointers.set(ev.pointerId, local(ev));
+      const pts = [...pointers.values()];
+      if (start.mode === "pinch" && pts.length >= 2) {
+        const [a, b] = pts;
+        const dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        const mx = (a[0] + b[0]) / 2;
+        const my = (a[1] + b[1]) / 2;
+        const next = Math.min(MAX, Math.max(1, (start.scale * dist) / start.dist));
+        // the point under the start midpoint follows the fingers
+        z.x = mx - ((start.mx - start.x) / start.scale) * next;
+        z.y = my - ((start.my - start.y) / start.scale) * next;
+        z.scale = next;
+        clamp();
+      } else if (start.mode === "pan" && pts.length === 1) {
+        const [px, py] = pts[0];
+        if (Math.hypot(px - start.px, py - start.py) > 6) start.moved = true;
+        if (z.scale > 1.01) {
+          z.x = start.x + px - start.px;
+          z.y = start.y + py - start.py;
+          clamp();
+        }
+      }
+    });
+    const end = (ev) => {
+      if (!pointers.has(ev.pointerId)) return;
+      const [px, py] = pointers.get(ev.pointerId);
+      pointers.delete(ev.pointerId);
+      if (ev.type === "pointerup" && start?.mode === "pan" && !start.moved) {
+        if (start.type === "mouse") toggle(px, py);
+        else {
+          const now = Date.now();
+          if (now - lastTap < 350) {
+            toggle(px, py);
+            lastTap = 0;
+          } else lastTap = now;
+        }
+      }
+      if (pointers.size === 1 && start?.mode === "pinch") {
+        // continue with one finger: move
+        const [rest] = [...pointers.values()];
+        start = { mode: "pan", px: rest[0], py: rest[1], x: z.x, y: z.y, moved: true, type: "touch" };
+      } else if (!pointers.size) start = null;
+    };
+    box.addEventListener("pointerup", end);
+    box.addEventListener("pointercancel", end);
   }
 
   async _saveBatch() {
     const batch = this._batch;
-    if (!batch || batch.busy) return;
+    if (!batch?.review || batch.busy) return;
     const hints = this._batchHints();
     const items = [];
-    const rowsOfItems = [];
-    let skipped = 0;
-    batch.rows.forEach((row, i) => {
-      if (!row.include || row.status === "saved" || row.status === "unsupported") return;
+    const indexOfItems = [];
+    for (const i of confirmedIndexes(batch.review)) {
+      const row = batch.rows[i];
       const value = parseNum(row.value);
-      if (!row.meter_id || !row.date || value === undefined || Number.isNaN(value)) {
+      if (validateStep({ meter_id: row.meter_id, date: row.date, value }, this._data.today).length) {
         row.error = this._t("batch_incomplete");
-        return;
+        continue;
       }
       const exists = hints[i].find((h) => h.code === "exists");
-      if (exists && row.existing === "skip") {
-        skipped += 1;
-        row.include = false;
-        return;
-      }
-      const item = { meter_id: row.meter_id, date: row.date, value };
+      if (exists && row.existing === "skip") continue;
+      const item = { meter_id: row.meter_id, date: row.date, value, reset: Boolean(row.reset) };
       if (row.photo_id) item.photo_id = row.photo_id;
       if (exists) item.replace_reading_id = exists.reading_id;
-      // the user has seen the warning in the overview and kept the row
+      // the user has seen the warning in the step and confirmed the value
       if (hints[i].some((h) => h.code === "lower_than_previous" || h.code === "higher_than_next")) item.force = true;
       items.push(item);
-      rowsOfItems.push(row);
-    });
-    if (!items.length && !skipped) return;
+      indexOfItems.push(i);
+    }
+    if (!items.length) {
+      this._renderBatch();
+      return;
+    }
     batch.busy = true;
     this._renderBatch();
-    let result = { results: [], saved: 0, errors: 0 };
-    if (items.length) {
-      try {
-        result = await this._ws("reading/save_batch", { readings: items });
-      } catch (err) {
-        batch.busy = false;
-        this._renderBatch();
-        this._toast(this._errorText(err), true);
-        return;
-      }
+    let result;
+    try {
+      result = await this._ws("reading/save_batch", { readings: items });
+    } catch (err) {
+      batch.busy = false;
+      this._renderBatch();
+      this._toast(this._errorText(err), true);
+      return;
     }
+    const saved = [];
     for (const item of result.results) {
-      const row = rowsOfItems[item.index];
+      const index = indexOfItems[item.index];
+      const row = batch.rows[index];
       if (item.status === "error") {
         row.error = this._errorText(item);
       } else {
-        row.status = "saved";
+        saved.push(index);
         row.error = null;
         row.photo_id = null; // archived with the reading
       }
     }
+    batch.review = markSaved(batch.review, saved);
     batch.busy = false;
     const texts = [this._t("batch_saved", { n: result.saved })];
-    if (skipped) texts.push(this._t("batch_skipped", { n: skipped }));
     if (result.errors) texts.push(this._t("batch_errors", { n: result.errors }));
     batch.summary = { text: texts.join(" · "), errors: result.errors };
     await this._reload();
-    if (!result.errors && batch.rows.every((row) => row.status === "saved" || !row.include || row.status === "unsupported")) {
+    if (!result.errors) {
       this._toast(texts.join(" · "));
-      this._closeBatch();
+      this._closeBatch(true);
       return;
     }
     this._renderBatch();
   }
 
-  _closeBatch() {
+  _closeBatch(force = false) {
     const batch = this._batch;
     if (!batch) return;
+    if (!force && batch.review && !isSummary(batch.review)) this._readStepFields();
+    if (!force && needsCancelConfirmation(batch.review) && !confirm(this._t("review_cancel_question"))) return;
     for (const row of batch.rows) {
       // uploaded photos that were not saved with a reading are removed again
       if (row.photo_id) this._ws("photo/discard", { photo_id: row.photo_id }).catch(() => {});
       if (row.thumb) URL.revokeObjectURL(row.thumb);
     }
     this._batch = null;
+    this._zoom = null;
     this._renderBatch();
   }
 
@@ -3116,14 +3458,18 @@ class EnergyTrackerPanel extends HTMLElement {
       case "batch-save":
         await this._saveBatch();
         break;
-      case "batch-zoom": {
-        const row = this._batch?.rows[Number(el.dataset.idx)];
-        if (row?.thumb) {
-          this._photo = { url: row.thumb, caption: row.name };
-          this._renderPhoto();
-        }
+      case "review-confirm":
+        this._reviewAction("confirm");
         break;
-      }
+      case "review-skip":
+        this._reviewAction("skip");
+        break;
+      case "review-back":
+        this._reviewAction("back");
+        break;
+      case "review-open":
+        this._reviewAction("open", Number(el.dataset.idx));
+        break;
       case "import-files":
         this.shadowRoot.querySelector(".csv-input").click();
         break;
@@ -3689,14 +4035,64 @@ const STYLE = `
   tr.editing td { background:var(--secondary-background-color); }
   details summary { cursor:pointer; font-weight:500; }
   .readonly .admin-only { display:none !important; }
-  .modal.card.batch-modal { width:min(100%, 1000px); }
-  .batch-table td { vertical-align:top; white-space:normal; }
-  .batch-table select, .batch-table input[type="date"] { display:block; margin-bottom:6px; max-width:190px; }
-  .batch-table .value-input { width:110px; }
-  .batch-table .hints { min-width:200px; max-width:340px; font-size:12px; overflow-wrap:anywhere; }
-  .batch-table .hints > * { margin-bottom:4px; }
-  img.thumb { width:72px; height:72px; object-fit:cover; border-radius:6px; cursor:zoom-in; display:block; }
-  tr.saved-row td { opacity:.75; }
+  .modal.card.review-modal { width:min(100%, 1180px); padding:12px 16px 0; }
+  .review-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .review-head .card-title { margin:0; overflow-wrap:anywhere; }
+  .review-body { display:flex; flex-direction:column; gap:12px; }
+  .zoom-box { position:relative; overflow:hidden; height:72vh; border-radius:8px; background:#1c1c1c; touch-action:none;
+    cursor:zoom-in; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  .zoom-box.zoomed { cursor:grab; }
+  .zoom-box.zoomed:active { cursor:grabbing; }
+  .zoom-box.no-photo { height:auto; background:none; cursor:default; touch-action:auto; }
+  .zoom-box.no-photo .notice { margin:0; }
+  .zoom-img { position:absolute; left:0; top:0; width:100%; height:100%; object-fit:contain; transform-origin:0 0; pointer-events:none; }
+  .zoom-tools { position:absolute; right:8px; bottom:8px; display:flex; gap:6px; }
+  .zoom-button { background:rgba(0,0,0,.6); color:#fff; border:none; border-radius:50%; width:40px; height:40px; padding:0;
+    display:flex; align-items:center; justify-content:center; cursor:pointer; --mdc-icon-size:22px; }
+  .review-fields { display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .value-field > span:first-child { font-size:13px; }
+  .value-line { display:flex; align-items:center; gap:10px; }
+  input.value-big { font-size:30px; font-weight:500; letter-spacing:.05em; font-variant-numeric:tabular-nums; width:100%; max-width:340px; padding:8px 12px; }
+  .value-line .unit { font-size:20px; color:var(--primary-text-color); white-space:nowrap; }
+  .recognised-number { overflow-wrap:anywhere; }
+  .review-grid { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:10px; }
+  .review-grid select, .review-grid input { width:100%; }
+  .step-hints { display:flex; flex-direction:column; gap:6px; font-size:13px; overflow-wrap:anywhere; }
+  .step-hints:empty { display:none; }
+  .step-hints .notice { margin:0; font-size:13px; }
+  .exists-choice { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(251,140,0,.15); }
+  .review-buttons { position:sticky; bottom:0; z-index:1; display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px;
+    padding:10px 0 12px; background:var(--card-background-color, #fff); border-top:1px solid var(--divider-color); }
+  .review-buttons button { padding-top:10px; padding-bottom:10px; }
+  .sum-list { list-style:none; margin:0; padding:0; }
+  .sum-item { display:grid; grid-template-columns:24px minmax(0, 1fr) auto; grid-template-areas:"nr main value" "nr status status";
+    gap:2px 10px; align-items:baseline; width:100%; box-sizing:border-box; text-align:left; background:none; border:none;
+    border-bottom:1px solid var(--divider-color); padding:10px 4px; font:inherit; font-size:14px; color:inherit; }
+  button.sum-item { cursor:pointer; }
+  button.sum-item:hover { background:var(--secondary-background-color); }
+  .sum-nr { grid-area:nr; color:var(--secondary-text-color); }
+  .sum-main { grid-area:main; display:flex; flex-wrap:wrap; gap:0 10px; min-width:0; overflow-wrap:anywhere; }
+  .sum-value { grid-area:value; font-weight:500; text-align:right; white-space:nowrap; }
+  .sum-status { grid-area:status; font-size:13px; color:var(--secondary-text-color); overflow-wrap:anywhere; }
+  .sum-status.warn-text { color:var(--warning-color, #e65100); }
+  .decision-skipped .sum-item, .decision-open .sum-item { opacity:.5; }
+  .decision-skipped .sum-main strong, .decision-skipped .sum-value { text-decoration:line-through; }
+  .decision-saved .sum-status { color:var(--success-color, #2e7d32); }
+  .error-text, .sum-status.error-text { color:var(--error-color, #c62828); }
+  @media (min-width: 900px) {
+    .review-body { display:grid; grid-template-columns:minmax(0, 1.8fr) minmax(280px, 1fr); align-items:start; }
+  }
+  @media (max-width: 899px) {
+    .zoom-box { height:56vh; height:56dvh; }
+  }
+  @media (max-width: 600px) {
+    .modal-backdrop.review { padding:0; }
+    .modal.card.review-modal { max-height:100vh; max-height:100dvh; height:100%; border-radius:0; border:none; padding:8px 12px 0;
+      display:flex; flex-direction:column; }
+    .review-modal .review-buttons { margin-top:auto; }
+    .review-modal .review-body { margin-bottom:12px; }
+    input.value-big { font-size:28px; }
+  }
   .chips .chip-tag { font-style:normal; color:var(--secondary-text-color); }
   .badge.status-current { background:rgba(67,160,71,.15); color:var(--success-color, #2e7d32); }
   .badge.status-planned { background:rgba(3,169,244,.15); color:var(--info-color, #0277bd); }

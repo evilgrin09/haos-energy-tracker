@@ -26,10 +26,11 @@ from .const import SIGNAL_DATA_UPDATED, STORAGE_KEY, STORAGE_VERSION
 class TrackerError(Exception):
     """Validation error with a translatable code."""
 
-    def __init__(self, code: str, message: str) -> None:
-        """Initialize the error."""
+    def __init__(self, code: str, message: str, **details: Any) -> None:
+        """Initialize the error; details are passed on to the caller (e.g. photo_id)."""
         super().__init__(message)
         self.code = code
+        self.details = details
 
 
 METER_FIELDS = (

@@ -234,8 +234,16 @@ async def test_recognize_errors(hass: HomeAssistant, client) -> None:
     with _fake_ai_task(AsyncMock(side_effect=HomeAssistantError("AI Task entity ai_task.test not found"))):
         resp = await http.post(url, data=b"x", headers={"Content-Type": "image/png"})
     assert resp.status == 400
-    assert (await resp.json())["code"] == "no_ai_entity"
-    assert not list((tmp_path / DOMAIN / "tmp").iterdir())
+    body = await resp.json()
+    assert body["code"] == "no_ai_entity"
+    # the photo is kept for manual entry and returned with the error
+    assert [p.name for p in (tmp_path / DOMAIN / "tmp").iterdir()] == [body["photo_id"]]
+
+    with _fake_ai_task(AsyncMock(side_effect=TimeoutError)):
+        resp = await http.post(url, data=b"x", headers={"Content-Type": "image/jpeg"})
+    body = await resp.json()
+    assert body["code"] == "recognition_failed"
+    assert (tmp_path / DOMAIN / "tmp" / body["photo_id"]).is_file()
 
 
 async def test_save_batch_of_readings(hass: HomeAssistant, client, hass_ws_client) -> None:

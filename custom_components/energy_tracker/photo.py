@@ -305,8 +305,10 @@ async def async_recognize(
         extension = ".jpg"
     name = f"{uuid4().hex}{extension}"
     directory = root / MEDIA_SUBDIR / TMP_SUBDIR
-    keep = False
-    path = await hass.async_add_executor_job(_write_image, directory, name, content)
+    await hass.async_add_executor_job(_write_image, directory, name, content)
+    # The photo is kept even if the recognition fails: the reading can then be
+    # entered by hand and the photo is archived with it.  Unused photos are
+    # discarded by the panel or removed after TMP_MAX_AGE.
     try:
         async with asyncio.timeout(RECOGNITION_TIMEOUT):
             result = await ai_task.async_generate_data(
@@ -322,15 +324,13 @@ async def async_recognize(
                     }
                 ],
             )
-        keep = True
     except TimeoutError as err:
-        raise TrackerError("recognition_failed", "The AI model did not answer in time") from err
+        raise TrackerError(
+            "recognition_failed", "The AI model did not answer in time", photo_id=name
+        ) from err
     except HomeAssistantError as err:
         code = "no_ai_entity" if "entity" in str(err).lower() else "recognition_failed"
-        raise TrackerError(code, str(err)) from err
-    finally:
-        if not keep:
-            await hass.async_add_executor_job(lambda: path.unlink(missing_ok=True))
+        raise TrackerError(code, str(err), photo_id=name) from err
 
     data = result.data if isinstance(result.data, dict) else {}
     _LOGGER.debug("Meter photo recognised: %s", data)
@@ -373,7 +373,9 @@ class RecognizeView(HomeAssistantView):
         try:
             return self.json(await async_recognize(hass, store, content, content_type))
         except TrackerError as err:
-            return self._error(err.code, str(err))
+            return self._error(err.code, str(err), **err.details)
 
-    def _error(self, code: str, message: str, status: HTTPStatus = HTTPStatus.BAD_REQUEST) -> web.Response:
-        return self.json({"code": code, "message": message}, status_code=status)
+    def _error(
+        self, code: str, message: str, status: HTTPStatus = HTTPStatus.BAD_REQUEST, **details: Any
+    ) -> web.Response:
+        return self.json({"code": code, "message": message, **details}, status_code=status)
