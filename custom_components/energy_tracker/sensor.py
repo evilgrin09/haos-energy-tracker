@@ -88,11 +88,13 @@ def _billing_attrs(ov: Overview) -> dict[str, Any]:
 
 
 def _last_bill_attrs(ov: Overview) -> dict[str, Any]:
-    details = ov["last_bill"]
-    if not details:
+    """Last finished billing year with bills: sums of all its bills."""
+    year = ov["last_bill"]
+    if not year:
         return {}
-    bill = details["bill"]
-    comparison = details["comparison"]
+    summary = year["summary"]
+    comparison = year["comparison"]
+    last = year["bills"][-1]["bill"]
 
     def dev(key: str) -> tuple[float | None, float | None]:
         item = comparison[key]
@@ -101,16 +103,28 @@ def _last_bill_attrs(ov: Overview) -> dict[str, Any]:
     balance_eur, _balance_pct = dev("balance")
     cost_eur, cost_pct = dev("total_cost")
     consumption_abs, consumption_pct = dev("consumption")
+    consumption = comparison["consumption"]["bill"] if comparison["consumption"] else None
     return {
-        "billing_year": details["label"],
-        "period_start": bill["start_date"],
-        "period_end": bill["end_date"],
-        "consumption": bill.get("consumption"),
-        "total_cost": bill.get("total_cost"),
-        "advances_paid": bill.get("advances_paid"),
-        "new_advance": bill.get("new_advance"),
-        "new_advance_from": bill.get("new_advance_from"),
-        "forecast_balance": _r(details["own"]["balance"]) if comparison["balance"] else None,
+        "billing_year": year["label"],
+        "period_start": year["bills_start"],
+        "period_end": year["bills_end"],
+        "bill_count": summary["count"],
+        "bills": [
+            {
+                "start": d["bill"]["start_date"],
+                "end": d["bill"]["end_date"],
+                "kind": d["kind"],
+                "result": _r(d["result"]),
+            }
+            for d in year["bills"]
+        ],
+        "result_incomplete": summary["result_incomplete"],
+        "consumption": _r(consumption),
+        "total_cost": _r(summary["total_cost"]),
+        "advances_paid": _r(summary["advances_paid"]),
+        "new_advance": last.get("new_advance"),
+        "new_advance_from": last.get("new_advance_from"),
+        "forecast_balance": _r(year["own"]["balance"]) if comparison["balance"] else None,
         "deviation_balance": balance_eur,
         "deviation_cost": cost_eur,
         "deviation_cost_pct": cost_pct,

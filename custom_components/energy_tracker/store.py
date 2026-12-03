@@ -60,6 +60,9 @@ CONTRACT_FIELDS = (
     "base_price",
     "advance_payment",
     "conversion_factor",
+    # optional, only information: conversion_factor = calorific value x z-number
+    "calorific_value",
+    "z_number",
     "payments_per_year",
     "payment_day",
     "first_payment",
@@ -85,6 +88,10 @@ BILL_FIELDS = (
     "unit_price",
     "base_price",
     "conversion_factor",
+    "calorific_value",
+    "z_number",
+    # annual | interim | final; None: suggested automatically
+    "kind",
     "note",
 )
 
@@ -137,6 +144,7 @@ def migrate(old_version: int, data: dict[str, Any]) -> dict[str, Any]:
 
 READING_NOTE_FROM_BILL = "aus Abrechnung"
 PRICE_KEYS = ("unit_price", "base_price", "conversion_factor")
+GAS_KEYS = ("calorific_value", "z_number")
 
 
 def validate_price_changes(
@@ -174,6 +182,11 @@ def validate_price_changes(
             entry[key] = float(value)
         if all(entry[key] is None for key in PRICE_KEYS):
             raise TrackerError("price_change_empty", f"Price change on {day.isoformat()} has no price")
+        # how the conversion factor was calculated (information only)
+        for key in GAS_KEYS:
+            value = change.get(key)
+            if value is not None and value != "":
+                entry[key] = float(value)
         entry["note"] = change.get("note") or ""
         result.append(entry)
     return sorted(result, key=lambda c: c["date"])

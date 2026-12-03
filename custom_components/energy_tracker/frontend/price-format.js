@@ -118,3 +118,60 @@ export const changeStatus = (dates, today, startDate = null, endDate = null) => 
   if (current && active) result.set(current, "current");
   return result;
 };
+
+/** True if the utility bills in another unit than the meter counts (gas: m³ -> kWh). */
+export const unitsDiffer = (meter, conversionFactor) => billingUnit(meter, conversionFactor) !== (meter?.unit || "");
+
+/** Decimal places of a conversion factor: at least 4, at most 7. */
+export const FACTOR_DECIMALS = { min: 4, max: 7 };
+
+/**
+ * Conversion factor of gas = calorific value (kWh/m³) x z-number.
+ * Accepts "11,2" and "11.2".  Returns null if a value is missing, NaN if invalid.
+ */
+export const factorFromGasValues = (calorific, zNumber) => {
+  const cv = typeof calorific === "number" ? calorific : parseDecimal(calorific);
+  const z = typeof zNumber === "number" ? zNumber : parseDecimal(zNumber);
+  if (cv === undefined || z === undefined || cv === null || z === null) return null;
+  if (Number.isNaN(cv) || Number.isNaN(z) || cv <= 0 || z <= 0) return NaN;
+  return roundTo(cv * z, FACTOR_DECIMALS.max);
+};
+
+/** Factor as text with 4-7 decimal places, e.g. "10,4003". */
+export const formatFactor = (value, lang = "de") => {
+  if (value === null || value === undefined || Number.isNaN(value)) return "–";
+  return new Intl.NumberFormat(lang, {
+    useGrouping: false,
+    minimumFractionDigits: FACTOR_DECIMALS.min,
+    maximumFractionDigits: FACTOR_DECIMALS.max,
+  }).format(value);
+};
+
+/** Usual ranges for natural gas; outside the panel asks before saving. */
+export const GAS_RANGES = { calorific_value: [8, 13], z_number: [0.8, 1.05], conversion_factor: [7, 14] };
+
+/**
+ * Values outside the usual ranges: [{field, value, min, max}].
+ * Missing values are not checked.
+ */
+export const gasValueIssues = (values) =>
+  Object.entries(GAS_RANGES).flatMap(([field, [min, max]]) => {
+    const value = values?.[field];
+    if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return [];
+    const num = Number(value);
+    return num < min || num > max ? [{ field, value: num, min, max }] : [];
+  });
+
+/**
+ * Consumption suggested from the meter readings of a bill, in the chosen
+ * unit ("meter" or "billing": x factor).  null if it cannot be calculated.
+ */
+export const suggestConsumption = ({ readingStart, readingEnd, unit = "meter", factor = null }) => {
+  const start = typeof readingStart === "number" ? readingStart : parseDecimal(readingStart);
+  const end = typeof readingEnd === "number" ? readingEnd : parseDecimal(readingEnd);
+  if (start === undefined || end === undefined || Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
+  const diff = end - start;
+  if (unit !== "billing") return roundTo(diff, 3);
+  if (!factor || Number.isNaN(factor)) return null;
+  return roundTo(diff * factor, 3);
+};

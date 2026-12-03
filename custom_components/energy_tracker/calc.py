@@ -411,6 +411,11 @@ class Tariff:
         """Conversion factor (billing units per meter unit) valid on ``d``."""
         return self.phase_at(d).conversion_factor
 
+    @property
+    def has_factor(self) -> bool:
+        """True if the contract states a conversion factor (other than the default 1)."""
+        return any(abs(phase.conversion_factor - 1.0) > 1e-9 for phase in self.phases)
+
     def advance_at(self, d: date) -> float:
         """Advance payment amount valid on ``d``."""
         amount = self.advance_payment
@@ -723,7 +728,48 @@ def reading_kind(model: ConsumptionModel, day: date, today: date) -> str | None:
     return "forecast" if day > today else "estimated"
 
 
-def compare_bill(bill: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
+def meter_units_differ(meter: dict[str, Any], tariffs: Iterable[Tariff] = ()) -> bool:
+    """True if the utility bills in another unit than the meter counts (gas: m³ -> kWh).
+
+    Same rule as ``billingUnit`` in the panel (price-format.js).
+    """
+    unit = str(meter.get("unit") or "")
+    if unit != "m³":
+        return False
+    return meter.get("type") == "gas" or any(t.has_factor for t in tariffs)
+
+
+def bill_conversion_factor(
+    bill: dict[str, Any], tariffs: Iterable[Tariff], units_differ: bool = False
+) -> float | None:
+    """Conversion factor (billing units per meter unit) for a bill.
+
+    The factor stated on the bill wins, otherwise the one of the tariff
+    nearest to the middle of the bill period that states a factor.  Without
+    any factor: 1 if meter and billing unit are the same, otherwise None
+    (never compare kWh with m³ using a factor of 1).
+    Used for the plausibility check, the comparison and the cost distribution.
+    """
+    factor = _float(bill.get("conversion_factor"))
+    if factor:
+        return factor
+    with_factor = [t for t in tariffs if t.has_factor]
+    if with_factor and bill.get("start_date") and bill.get("end_date"):
+        start = parse_date(bill["start_date"])
+        end = parse_date(bill["end_date"])
+        middle = start + (end - start) / 2
+        near = nearest_tariff(with_factor, middle)
+        if near is not None:
+            return near.factor_at(middle)
+    return None if units_differ else 1.0
+
+
+def compare_bill(
+    bill: dict[str, Any],
+    own: dict[str, Any],
+    tariffs: Iterable[Tariff] = (),
+    units_differ: bool = False,
+) -> dict[str, Any]:
     """Compare a bill of the utility with the own calculation of its period."""
 
     def deviation(actual: float | None, calculated: float | None) -> dict[str, Any] | None:
@@ -737,14 +783,25 @@ def compare_bill(bill: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
             "pct": diff / calculated * 100 if calculated else None,
         }
 
+    tariffs = list(tariffs)
     in_billing_unit = bill.get("consumption_unit") == "billing"
-    plausibility = bill_plausibility(bill, own)
-    own_consumption = own["consumption_billing_unit"] if in_billing_unit else own["consumption"]["total"]
+    plausibility = bill_plausibility(bill, own, tariffs, units_differ)
+    own_consumption: float | None = own["consumption"]["total"]
+    if in_billing_unit:
+        factor = bill_conversion_factor(bill, tariffs, units_differ)
+        if factor is None:
+            own_consumption = None
+        elif _float(bill.get("conversion_factor")):
+            own_consumption = own["consumption"]["total"] * factor
+        else:
+            # converted day by day with the factors of the tariffs
+            own_consumption = own["consumption_billing_unit"]
     has_cost = own["cost_coverage"] > 0
     bill_balance = bill_result(bill)
     return {
         "consumption": deviation(_float(bill.get("consumption")), own_consumption),
         "total_cost": deviation(_float(bill.get("total_cost")), own["total_cost"] if has_cost else None),
+        # advances are only compared if payments were due in the period according to the contract
         "advances": deviation(
             _float(bill.get("advances_paid")), own["advance_total"] if own["payments"] else None
         ),
@@ -759,18 +816,44 @@ def compare_bill(bill: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
 PLAUSIBILITY_MAX_DEVIATION_PCT = 25.0
 # The own readings must cover most of the bill period for the check.
 PLAUSIBILITY_MIN_MEASURED_SHARE = 0.8
+# Detecting a mixed up unit (kWh entered as m³) needs a clearly different factor.
+UNIT_MISMATCH_MIN_FACTOR = 1.5
+
+REASON_NO_CONSUMPTION = "no_consumption"
+REASON_NO_FACTOR = "no_conversion_factor"
+REASON_INSUFFICIENT = "insufficient_readings"
+REASON_UNIT_MISMATCH = "unit_mismatch"
 
 
-def bill_plausibility(bill: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
+def _close(value: float, reference: float, max_pct: float = PLAUSIBILITY_MAX_DEVIATION_PCT) -> bool:
+    return reference > 0 and abs(value - reference) / reference * 100 <= max_pct
+
+
+def bill_plausibility(
+    bill: dict[str, Any],
+    own: dict[str, Any],
+    tariffs: Iterable[Tariff] = (),
+    units_differ: bool = False,
+) -> dict[str, Any]:
     """Compare the billed consumption with the own readings (meter unit).
 
     A consumption in the billing unit (e.g. kWh for gas) is converted with
-    the conversion factor of the bill or, if missing, the one of the tariffs.
-    The check needs a measured share of at least 80 % in the bill period.
+    ``bill_conversion_factor``; without a factor there is no check
+    (``reason`` "no_conversion_factor").  The check needs a measured share
+    of at least 80 % in the bill period.
+
+    If meter and billing unit differ, a consumption that fits the own
+    readings (or the meter readings of the bill) only in the *other* unit is
+    reported as ``reason`` "unit_mismatch" with ``suggest_unit`` instead of a
+    warning.
     """
+    tariffs = list(tariffs)
     result: dict[str, Any] = {
         "checked": False,
         "warning": False,
+        "reason": None,
+        "suggest_unit": None,
+        "factor": None,
         "bill": None,
         "own": own["consumption"]["total"],
         "pct": None,
@@ -779,19 +862,136 @@ def bill_plausibility(bill: dict[str, Any], own: dict[str, Any]) -> dict[str, An
     }
     consumption = _float(bill.get("consumption"))
     if consumption is None:
+        result["reason"] = REASON_NO_CONSUMPTION
         return result
-    if bill.get("consumption_unit") == "billing":
-        factor = _float(bill.get("conversion_factor"))
-        if not factor and own["consumption"]["total"]:
-            factor = own["consumption_billing_unit"] / own["consumption"]["total"]
-        consumption = consumption / factor if factor else consumption
-    result["bill"] = consumption
+    unit = "billing" if bill.get("consumption_unit") == "billing" else "meter"
+    factor = bill_conversion_factor(bill, tariffs, units_differ)
+    result["factor"] = factor
+    if unit == "billing" and factor is None:
+        result["reason"] = REASON_NO_FACTOR
+        return result
+    as_meter = consumption / factor if unit == "billing" and factor else consumption
+    result["bill"] = as_meter
     own_total = own["consumption"]["total"]
-    if own_total <= 0 or own["measured_share"] < PLAUSIBILITY_MIN_MEASURED_SHARE:
+    own_ok = own_total > 0 and own["measured_share"] >= PLAUSIBILITY_MIN_MEASURED_SHARE
+
+    # mixed up unit: the value fits only when read in the other unit
+    if units_differ and factor and factor >= UNIT_MISMATCH_MIN_FACTOR:
+        other = "meter" if unit == "billing" else "billing"
+        other_as_meter = consumption if unit == "billing" else consumption / factor
+        references = []
+        start, end = _float(bill.get("reading_start")), _float(bill.get("reading_end"))
+        if start is not None and end is not None and end > start:
+            references.append(end - start)
+        if own_ok:
+            references.append(own_total)
+        if any(_close(other_as_meter, ref) and not _close(as_meter, ref) for ref in references):
+            result.update(
+                checked=True,
+                reason=REASON_UNIT_MISMATCH,
+                suggest_unit=other,
+                pct=(as_meter - own_total) / own_total * 100 if own_ok else None,
+            )
+            return result
+
+    if not own_ok:
+        result["reason"] = REASON_INSUFFICIENT
         return result
-    pct = (consumption - own_total) / own_total * 100
+    pct = (as_meter - own_total) / own_total * 100
     result.update(checked=True, pct=pct, warning=abs(pct) > PLAUSIBILITY_MAX_DEVIATION_PCT)
     return result
+
+
+def combined_plausibility(values: list[float | None], own: dict[str, Any]) -> dict[str, Any] | None:
+    """Check the sum of several bills of a billing year against the own readings.
+
+    ``values`` are the billed consumptions in the meter unit, ``own`` the own
+    calculation of the period from the first start to the last end.  None if
+    a value is missing or the own readings do not cover the period.
+    """
+    if not values or any(v is None for v in values):
+        return None
+    own_total = own["consumption"]["total"]
+    if own_total <= 0 or own["measured_share"] < PLAUSIBILITY_MIN_MEASURED_SHARE:
+        return None
+    total = math.fsum(values)  # type: ignore[arg-type]
+    pct = (total - own_total) / own_total * 100
+    return {
+        "bill": total,
+        "own": own_total,
+        "pct": pct,
+        "plausible": abs(pct) <= PLAUSIBILITY_MAX_DEVIATION_PCT,
+    }
+
+
+def bills_summary(bills: list[dict[str, Any]]) -> dict[str, Any]:
+    """Sum of several bills (e.g. annual bill + final bill in one billing year).
+
+    Only known values are added; ``*_incomplete`` tells if a bill lacks them.
+    """
+    costs = [_float(b.get("total_cost")) for b in bills]
+    paid = [_float(b.get("advances_paid")) for b in bills]
+    results = [bill_result(b) for b in bills]
+
+    def total(values: list[float | None]) -> float | None:
+        known = [v for v in values if v is not None]
+        return math.fsum(known) if known else None
+
+    return {
+        "count": len(bills),
+        "total_cost": total(costs),
+        "advances_paid": total(paid),
+        "result": total(results),
+        "cost_incomplete": any(v is None for v in costs),
+        "advances_incomplete": any(v is None for v in paid),
+        # some bills without payments or result: sum of the known values only
+        "result_incomplete": any(v is None for v in paid + results),
+    }
+
+
+KIND_ANNUAL = "annual"
+KIND_INTERIM = "interim"
+KIND_FINAL = "final"
+BILL_KINDS = (KIND_ANNUAL, KIND_INTERIM, KIND_FINAL)
+# shorter bills are no annual bills
+ANNUAL_MIN_DAYS = 300
+# the next contract or bill (of another supplier) starts at most so many days later: final bill
+FINAL_MAX_GAP_DAYS = 14
+
+
+def suggest_bill_kind(
+    bill: dict[str, Any], bills: Iterable[dict[str, Any]], tariffs: Iterable[Tariff]
+) -> str:
+    """Suggested kind of a bill: final, interim or annual.
+
+    Final bill: the next contract or bill (at most 14 days later) belongs to
+    another supplier.  Interim bill: period shorter than 300 days.
+    """
+    tariffs = list(tariffs)
+    start = parse_date(bill["start_date"])
+    end = parse_date(bill["end_date"])
+
+    def provider_at(d: date) -> str:
+        tariff = find_tariff(tariffs, d)
+        return (tariff.provider or "").strip().lower() if tariff else ""
+
+    own = provider_at(end) or provider_at(start)
+    if own:
+        # what follows next: a contract or another bill starting soon after the end
+        following = [t.start for t in tariffs if t.start > end]
+        following += [
+            parse_date(b["start_date"])
+            for b in bills
+            if b.get("id") != bill.get("id") and parse_date(b["start_date"]) > end
+        ]
+        if following:
+            next_start = min(following)
+            other = provider_at(next_start)
+            if next_start <= end + timedelta(days=FINAL_MAX_GAP_DAYS) and other and other != own:
+                return KIND_FINAL
+    if (end - start).days + 1 < ANNUAL_MIN_DAYS:
+        return KIND_INTERIM
+    return KIND_ANNUAL
 
 
 def _float(value: Any) -> float | None:

@@ -13,7 +13,7 @@ from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from . import analysis, importer
-from .calc import FORECAST_METHODS, GRANULARITIES
+from .calc import BILL_KINDS, FORECAST_METHODS, GRANULARITIES
 from .const import DOMAIN, METER_TYPES, PROFILES
 from .photo import PHOTO_ID_RE, async_archive_photo, async_discard_photo
 from .store import TrackerError, TrackerStore
@@ -23,6 +23,7 @@ _OPT_FLOAT = vol.Any(None, vol.Coerce(float))
 _OPT_STR = vol.Any(None, cv.string)
 # empty: keep the previous price
 _OPT_PRICE = vol.Any(None, "", vol.Coerce(float))
+_OPT_POS = vol.Any(None, "", vol.All(vol.Coerce(float), vol.Range(min=0.0001)))
 
 METER_SCHEMA = {
     vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=100)),
@@ -57,6 +58,9 @@ CONTRACT_SCHEMA = {
     vol.Optional("base_price"): vol.All(vol.Coerce(float), vol.Range(min=0)),
     vol.Optional("advance_payment"): vol.All(vol.Coerce(float), vol.Range(min=0)),
     vol.Optional("conversion_factor"): vol.All(vol.Coerce(float), vol.Range(min=0.0001)),
+    # how the conversion factor was calculated (gas): calorific value x z-number
+    vol.Optional("calorific_value"): _OPT_POS,
+    vol.Optional("z_number"): _OPT_POS,
     vol.Optional("payments_per_year"): vol.All(vol.Coerce(int), vol.In([11, 12])),
     vol.Optional("payment_day"): vol.All(vol.Coerce(int), vol.Range(min=1, max=31)),
     vol.Optional("first_payment"): vol.Any(None, "", _DATE),
@@ -72,6 +76,8 @@ CONTRACT_SCHEMA = {
             vol.Optional("unit_price"): _OPT_PRICE,
             vol.Optional("base_price"): _OPT_PRICE,
             vol.Optional("conversion_factor"): _OPT_PRICE,
+            vol.Optional("calorific_value"): _OPT_POS,
+            vol.Optional("z_number"): _OPT_POS,
             vol.Optional("note"): _OPT_STR,
         }
     ],
@@ -99,7 +105,16 @@ BILL_SCHEMA = {
     vol.Optional("unit_price"): _OPT_FLOAT,
     vol.Optional("base_price"): _OPT_FLOAT,
     vol.Optional("conversion_factor"): _OPT_FLOAT,
+    vol.Optional("calorific_value"): _OPT_POS,
+    vol.Optional("z_number"): _OPT_POS,
+    # annual bill, interim bill, final bill; None: suggested automatically
+    vol.Optional("kind"): vol.Any(None, "", vol.In(BILL_KINDS)),
     vol.Optional("note"): _OPT_STR,
+}
+
+
+_BILL_CHECK_SCHEMA = {
+    key: value for key, value in BILL_SCHEMA.items() if str(key) not in ("meter_id", "start_date", "end_date")
 }
 
 
@@ -460,7 +475,7 @@ def ws_contract_save(hass: HomeAssistant, store: TrackerStore, msg: dict[str, An
     """Create or update a contract."""
     data = _dates_to_str(msg)
     contract_id = data.pop("contract_id", None)
-    for key in ("end_date", "first_payment"):
+    for key in ("end_date", "first_payment", "calorific_value", "z_number"):
         if data.get(key) == "":
             data[key] = None
     if "advance_changes" in data:
@@ -531,8 +546,9 @@ def ws_bill_save(hass: HomeAssistant, store: TrackerStore, msg: dict[str, Any]) 
     data = _dates_to_str(msg)
     bill_id = data.pop("bill_id", None)
     take_readings = data.pop("take_readings", False)
-    if data.get("new_advance_from") == "":
-        data["new_advance_from"] = None
+    for key in ("new_advance_from", "kind", "calorific_value", "z_number"):
+        if data.get(key) == "":
+            data[key] = None
     if not bill_id:
         for key in ("meter_id", "start_date", "end_date"):
             if key not in data:
@@ -540,12 +556,36 @@ def ws_bill_save(hass: HomeAssistant, store: TrackerStore, msg: dict[str, Any]) 
     bill = store.save_bill(data, bill_id)
     readings = store.readings_from_bill(bill) if take_readings else []
     # warn (but save) if the billed consumption does not fit the own readings
-    details = analysis.bill_details(store, bill, dt_util.now().date())
+    # (checked together with the other bills of the billing year)
+    check = analysis.check_bill(store, {**bill, "bill_id": bill["id"]}, dt_util.now().date())
     return {
         **bill,
         "imported_readings": readings,
-        "plausibility": details["comparison"]["plausibility"],
+        "plausibility": check["plausibility"],
     }
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/bill/check",
+        vol.Optional("bill_id"): cv.string,
+        vol.Required("meter_id"): cv.string,
+        vol.Required("start_date"): _DATE,
+        vol.Required("end_date"): _DATE,
+        **_BILL_CHECK_SCHEMA,
+    }
+)
+@callback
+@_handler
+def ws_bill_check(hass: HomeAssistant, store: TrackerStore, msg: dict[str, Any]) -> dict[str, Any]:
+    """Check a bill in the form before saving it (plausibility, unit, suggested kind)."""
+    data = _dates_to_str(msg)
+    for key in ("new_advance_from", "kind", "calorific_value", "z_number"):
+        if data.get(key) == "":
+            data[key] = None
+    if data["end_date"] < data["start_date"]:
+        raise TrackerError("invalid_dates", "End date is before start date")
+    return analysis.check_bill(store, data, dt_util.now().date())
 
 
 @websocket_api.websocket_command(
@@ -606,6 +646,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_contract_delete,
         ws_bill_save,
         ws_bill_delete,
+        ws_bill_check,
         ws_statistics,
         ws_billing,
         ws_cost_history,

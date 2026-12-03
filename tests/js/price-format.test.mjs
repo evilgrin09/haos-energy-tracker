@@ -105,3 +105,53 @@ test("newest first and status of changes", () => {
   assert.equal(changeStatus(["2024-01-01"], "2025-06-01", "2023-01-01", "2024-12-31").get("2024-01-01"), undefined);
   assert.equal(changeStatus([], "2025-06-01", "2026-01-01").get("2026-01-01"), "planned");
 });
+
+// --- gas: conversion factor from calorific value and z-number --------------
+
+import {
+  factorFromGasValues,
+  formatFactor,
+  gasValueIssues,
+  suggestConsumption,
+  unitsDiffer,
+} from "../../custom_components/energy_tracker/frontend/price-format.js";
+
+test("factor = calorific value x z-number, comma and point", () => {
+  assert.equal(factorFromGasValues("11,2", "0,9286"), 10.40032);
+  assert.equal(factorFromGasValues("11.2", "0.9286"), 10.40032);
+  assert.equal(factorFromGasValues(11.234, 0.95123), 10.6861178);
+  assert.equal(factorFromGasValues("", "0,95"), null);
+  assert.equal(factorFromGasValues("11,2", undefined), null);
+  assert.ok(Number.isNaN(factorFromGasValues("abc", "0,95")));
+  assert.ok(Number.isNaN(factorFromGasValues("0", "0,95")));
+});
+
+test("factor is shown with 4 to 7 decimal places", () => {
+  assert.equal(formatFactor(10.4), "10,4000");
+  assert.equal(formatFactor(10.40032), "10,40032");
+  assert.equal(formatFactor(10.6861178), "10,6861178");
+  assert.equal(formatFactor(10.123456789, "en"), "10.1234568");
+  assert.equal(formatFactor(null), "–");
+});
+
+test("unusual gas values are reported", () => {
+  assert.deepEqual(gasValueIssues({ calorific_value: 11.2, z_number: 0.93, conversion_factor: 10.4 }), []);
+  assert.deepEqual(gasValueIssues({ calorific_value: 7.9 }).map((i) => i.field), ["calorific_value"]);
+  assert.deepEqual(gasValueIssues({ z_number: 1.06, conversion_factor: 14.1 }).map((i) => i.field), ["z_number", "conversion_factor"]);
+  assert.deepEqual(gasValueIssues({ calorific_value: 13, z_number: 0.8, conversion_factor: 7 }), []);
+  assert.deepEqual(gasValueIssues({ calorific_value: null, z_number: "", conversion_factor: undefined }), []);
+});
+
+test("units differ for gas in m³ only", () => {
+  assert.equal(unitsDiffer({ type: "gas", unit: "m³" }), true);
+  assert.equal(unitsDiffer({ type: "water", unit: "m³" }), false);
+  assert.equal(unitsDiffer({ type: "electricity", unit: "kWh" }), false);
+});
+
+test("consumption suggested from the meter readings", () => {
+  assert.equal(suggestConsumption({ readingStart: "1000", readingEnd: "1730,5" }), 730.5);
+  assert.equal(suggestConsumption({ readingStart: 1000, readingEnd: 1730, unit: "billing", factor: 10.4 }), 7592);
+  assert.equal(suggestConsumption({ readingStart: 1000, readingEnd: 1730, unit: "billing" }), null);
+  assert.equal(suggestConsumption({ readingStart: 1730, readingEnd: 1000 }), null);
+  assert.equal(suggestConsumption({ readingStart: "", readingEnd: 1000 }), null);
+});

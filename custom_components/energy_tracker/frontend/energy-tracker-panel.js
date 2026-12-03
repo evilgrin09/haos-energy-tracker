@@ -7,15 +7,21 @@
 
 import {
   changeStatus,
+  factorFromGasValues,
+  formatFactor,
+  formatInputNumber,
   formatPrice,
+  gasValueIssues,
   implausiblePrice,
   newestFirst,
   parseDecimal,
   parsePriceInput,
   priceInputValue,
   priceUnitLabel,
+  suggestConsumption,
+  unitsDiffer,
   usesCent,
-} from "./price-format.js?v=0.7.1";
+} from "./price-format.js?v=0.7.2";
 import {
   checkPhotoRows,
   confirmStep,
@@ -32,7 +38,7 @@ import {
   reviewCounts,
   skipStep,
   validateStep,
-} from "./photo-utils.js?v=0.7.1";
+} from "./photo-utils.js?v=0.7.2";
 
 const DOMAIN = "energy_tracker";
 
@@ -69,6 +75,31 @@ const STRINGS = {
     timeline_price: "Preisänderung",
     timeline_advance: "Abschlag",
     timeline_end: "Vertragsende",
+    kind_annual: "Jahresabrechnung",
+    kind_interim: "Zwischenabrechnung",
+    kind_final: "Schlussrechnung",
+    bill_kind: "Art der Abrechnung",
+    kind_auto: "Automatisch ({kind})",
+    unit_mismatch_billing: "Verbrauch scheint in kWh angegeben – Einheit umstellen?",
+    unit_mismatch_meter: "Verbrauch scheint in {unit} angegeben – Einheit umstellen?",
+    switch_unit: "Einheit umstellen",
+    no_factor_check: "Nicht prüfbar – Umrechnungsfaktor fehlt",
+    combined_plausible: "Zusammen mit {bills} plausibel ({pct} %)",
+    consumption_suggested: "Aus den Zählerständen berechnet",
+    year_bills: "Abrechnungen in diesem Abrechnungsjahr ({n})",
+    year_sum: "Summe",
+    year_result_incomplete: "Summe unvollständig: nicht bei allen Abrechnungen sind Kosten, Abschläge oder Ergebnis angegeben.",
+    comparison_year: "Eigene Berechnung vs. Abrechnungen (Summe)",
+    bill_col_short: "Abrechnung",
+    bills_count: "{n} Abrechnungen",
+    factor_mode_direct: "Faktor direkt",
+    factor_mode_calc: "aus Brennwert und Zustandszahl",
+    calorific_value: "Brennwert (kWh/m³)",
+    z_number: "Zustandszahl",
+    factor_incomplete: "Bitte Brennwert und Zustandszahl angeben (oder „Faktor direkt“ wählen).",
+    confirm_gas_calorific_value: "Brennwert {value} kWh/m³ liegt außerhalb des üblichen Bereichs ({min}–{max}). Trotzdem speichern?",
+    confirm_gas_z_number: "Zustandszahl {value} liegt außerhalb des üblichen Bereichs ({min}–{max}). Trotzdem speichern?",
+    confirm_gas_conversion_factor: "Umrechnungsfaktor {value} liegt außerhalb des üblichen Bereichs ({min}–{max}). Trotzdem speichern?",
     factor_short: "Faktor",
     err_price_change_outside: "Eine Preisänderung muss nach dem Vertragsbeginn und spätestens am Vertragsende liegen.",
     err_price_change_duplicate: "Pro Tag ist nur eine Preisänderung möglich.",
@@ -460,6 +491,31 @@ const STRINGS = {
     timeline_price: "Price change",
     timeline_advance: "Advance payment",
     timeline_end: "Contract end",
+    kind_annual: "Annual bill",
+    kind_interim: "Interim bill",
+    kind_final: "Final bill",
+    bill_kind: "Kind of bill",
+    kind_auto: "Automatic ({kind})",
+    unit_mismatch_billing: "The consumption seems to be in kWh – change the unit?",
+    unit_mismatch_meter: "The consumption seems to be in {unit} – change the unit?",
+    switch_unit: "Change unit",
+    no_factor_check: "Cannot be checked – conversion factor missing",
+    combined_plausible: "Plausible together with {bills} ({pct} %)",
+    consumption_suggested: "Calculated from the meter readings",
+    year_bills: "Bills in this billing year ({n})",
+    year_sum: "Total",
+    year_result_incomplete: "Total incomplete: not all bills state costs, advance payments or result.",
+    comparison_year: "Own calculation vs. bills (total)",
+    bill_col_short: "Bill",
+    bills_count: "{n} bills",
+    factor_mode_direct: "Factor directly",
+    factor_mode_calc: "from calorific value and z-number",
+    calorific_value: "Calorific value (kWh/m³)",
+    z_number: "Z-number",
+    factor_incomplete: "Please enter calorific value and z-number (or choose “Factor directly”).",
+    confirm_gas_calorific_value: "Calorific value {value} kWh/m³ is outside the usual range ({min}–{max}). Save anyway?",
+    confirm_gas_z_number: "Z-number {value} is outside the usual range ({min}–{max}). Save anyway?",
+    confirm_gas_conversion_factor: "Conversion factor {value} is outside the usual range ({min}–{max}). Save anyway?",
     factor_short: "Factor",
     err_price_change_outside: "A price change must be after the contract start and not after the contract end.",
     err_price_change_duplicate: "Only one price change per day is possible.",
@@ -1438,6 +1494,7 @@ class EnergyTrackerPanel extends HTMLElement {
     const root = this.shadowRoot;
     root.addEventListener("click", (ev) => this._onClick(ev));
     root.addEventListener("change", (ev) => this._onChange(ev));
+    root.addEventListener("input", (ev) => this._onInput(ev));
     root.addEventListener("submit", (ev) => this._onSubmit(ev));
     root.addEventListener("keydown", (ev) => this._onBatchKey(ev));
     root.addEventListener("mousemove", (ev) => this._onHover(ev));
@@ -1476,6 +1533,7 @@ class EnergyTrackerPanel extends HTMLElement {
     }
     content.innerHTML = (admin ? "" : `<div class="notice">${esc(this._t("read_only"))}</div>`) + html;
     this._drawCharts();
+    if (content.querySelector('form[data-form="bill"]')) this._scheduleBillCheck(0);
   }
 
   _meterSelect() {
@@ -2485,10 +2543,11 @@ class EnergyTrackerPanel extends HTMLElement {
     </div>`;
   }
 
-  _lastBillLine(details) {
-    const dev = details.comparison.balance;
-    return `<div class="billing-head last-bill"><span>${esc(this._t("last_bill"))} ${esc(details.label)}</span>
-      <span><strong>${this._signedResult(details.result)}</strong>${dev ? ` <span class="muted">(${esc(this._t("deviation"))} ${dev.diff > 0 ? "+" : ""}${this._money(dev.diff)})</span>` : ""}</span></div>`;
+  _lastBillLine(year) {
+    const dev = year.comparison.balance;
+    const count = year.bills.length > 1 ? ` <span class="muted">(${esc(this._t("bills_count", { n: year.bills.length }))})</span>` : "";
+    return `<div class="billing-head last-bill"><span>${esc(this._t("last_bill"))} ${esc(year.label)}${count}</span>
+      <span><strong>${this._signedResult(year.result)}</strong>${dev ? ` <span class="muted">(${esc(this._t("deviation"))} ${dev.diff > 0 ? "+" : ""}${this._money(dev.diff)})</span>` : ""}</span></div>`;
   }
 
   /* analysis */
@@ -2828,11 +2887,11 @@ class EnergyTrackerPanel extends HTMLElement {
         ${b.payments.map((p) => `<tr><td>${this._date(p.date)}</td><td class="num">${this._money(p.amount)}</td><td class="muted">${esc(this._t(p.paid ? "paid" : "open_payment"))}</td></tr>`).join("")}
         </tbody></table></div></details>`;
     }
-    if (data.bill) html += this._comparisonHtml(data.bill, meter);
+    if (data.year) html += this._yearBillsHtml(data.year, meter);
     return html + `</div>`;
   }
 
-  _comparisonHtml(details, meter) {
+  _comparisonHtml(details, meter, title = this._t("comparison")) {
     const c = details.comparison;
     const unit = details.bill.consumption_unit === "billing" ? "kWh" : meter.unit;
     const row = (label, item, fmt) => {
@@ -2844,7 +2903,7 @@ class EnergyTrackerPanel extends HTMLElement {
     };
     const vol = (v) => `${this._num(v, 2)} ${esc(unit)}`;
     const money = (v) => this._money(v);
-    return `<div class="comparison"><div class="card-title">${esc(this._t("comparison"))}</div>
+    return `<div class="comparison">${title ? `<div class="card-title">${esc(title)}</div>` : ""}
       <div class="table-wrap"><table><thead><tr><th></th><th class="num">${esc(this._t("own_calc"))}</th><th class="num">${esc(this._t("bill_col"))}</th><th class="num">${esc(this._t("deviation"))}</th></tr></thead><tbody>
       ${row(this._t("consumption"), c.consumption, vol)}
       ${row(this._t("total_cost"), c.total_cost, money)}
@@ -2854,6 +2913,64 @@ class EnergyTrackerPanel extends HTMLElement {
       </tbody></table></div>
       ${c.cost_coverage < 0.9995 ? `<div class="hint">${esc(c.cost_coverage > 0 ? this._t("coverage_partial", { p: this._num(c.cost_coverage * 100, 0) }) : this._t("coverage_none"))}</div>` : ""}
     </div>`;
+  }
+
+  /** All bills of a billing year: list with sums, comparison of the sums, comparison per bill. */
+  _yearBillsHtml(year, meter) {
+    const bills = year.bills;
+    if (bills.length === 1) return this._comparisonHtml(bills[0], meter);
+    const s = year.summary;
+    const rows = bills
+      .map((d) => `<tr><td class="wrap">${esc(this._billTitle(d))}</td>
+        <td class="num">${this._money(d.bill.total_cost)}</td><td class="num">${this._money(d.bill.advances_paid)}</td><td class="num">${this._signedResult(d.result)}</td></tr>`)
+      .join("");
+    return `<div class="comparison"><div class="card-title">${esc(this._t("year_bills", { n: bills.length }))}</div>
+      <div class="table-wrap"><table class="year-bills"><thead><tr><th>${esc(this._t("bill_col_short"))}</th><th class="num">${esc(this._t("total_cost"))}</th>
+        <th class="num">${esc(this._t("advances"))}</th><th class="num">${esc(this._t("bill_result"))}</th></tr></thead>
+        <tbody>${rows}<tr class="sum-row"><td><strong>${esc(this._t("year_sum"))}</strong></td><td class="num"><strong>${this._money(s.total_cost)}</strong></td>
+        <td class="num"><strong>${this._money(s.advances_paid)}</strong></td><td class="num"><strong>${this._signedResult(s.result)}</strong></td></tr></tbody></table></div>
+      ${s.result_incomplete || s.cost_incomplete ? `<div class="hint">${esc(this._t("year_result_incomplete"))}</div>` : ""}
+      ${this._comparisonHtml({ comparison: year.comparison, bill: { consumption_unit: "meter" } }, meter, this._t("comparison_year"))}
+      ${bills.map((d) => `<details class="bill-compare"><summary>${esc(this._t("comparison"))}: ${esc(this._billTitle(d))}</summary>${this._comparisonHtml(d, meter, "")}</details>`).join("")}
+    </div>`;
+  }
+
+  _dateRange(start, end) {
+    const sameYear = start.slice(0, 4) === end.slice(0, 4);
+    const first = sameYear ? this._date(start, { day: "2-digit", month: "2-digit" }) : this._date(start);
+    return `${first}–${this._date(end)}`;
+  }
+
+  /** "Jahresabrechnung 09.09.2024–30.07.2025" or "Zwischenabrechnung 31.07.–07.09.2025". */
+  _billTitle(details) {
+    const kind = details.kind || "annual";
+    return `${this._t(`kind_${kind}`)} ${this._dateRange(details.bill.start_date, details.bill.end_date)}`;
+  }
+
+  _billLabelById(id) {
+    const details = this._billing[this._state.meterId]?.bills?.find((d) => d.bill.id === id);
+    return details ? this._billTitle(details) : "";
+  }
+
+  /** Result of the plausibility check as chip(s); billId: button changes the stored bill, else the form. */
+  _plausibilityNote(check, meter, billId = null) {
+    if (!check) return "";
+    const pct = (value) => `${value > 0 ? "+" : ""}${this._num(value, 0)}`;
+    if (check.reason === "unit_mismatch") {
+      const target = billId ? `data-action="bill-switch-unit" data-id="${esc(billId)}"` : `data-action="bill-form-unit"`;
+      return `<span class="warn-chip">⚠ ${esc(this._t(`unit_mismatch_${check.suggest_unit}`, { unit: meter.unit }))}
+        <button type="button" class="flat small-button chip-button ${billId ? "admin-only" : ""}" ${target} data-unit="${esc(check.suggest_unit)}">${esc(this._t("switch_unit"))}</button></span>`;
+    }
+    if (check.reason === "no_conversion_factor") return `<span class="neutral-chip">${esc(this._t("no_factor_check"))}</span>`;
+    if (check.combined) {
+      const bills = check.combined.with.map((id) => this._billLabelById(id)).filter(Boolean).join(", ");
+      const own = this._plausibilityText(check, meter);
+      return `<span class="neutral-chip" title="${esc(own)}">ℹ ${esc(this._t("combined_plausible", { bills: bills || "…", pct: pct(check.combined.pct) }))}</span>`;
+    }
+    if (check.warning) {
+      return `<span class="warn-chip" title="${esc(this._plausibilityText(check, meter))}">⚠ ${esc(this._t("plausibility_short", { pct: pct(check.pct) }))}</span>`;
+    }
+    return "";
   }
 
   _plausibilityText(check, meter) {
@@ -2871,9 +2988,10 @@ class EnergyTrackerPanel extends HTMLElement {
     const dev = details.comparison;
     const result = details.result;
     const cls = result === null ? "" : result >= 0 ? "good" : "bad";
+    const factorText = bill.conversion_factor ? this._factorText(bill.conversion_factor, bill) : "";
     return `<div class="card">
-      <div class="card-head"><div class="grow"><div class="card-title">${esc(this._t("billing_year"))} ${esc(details.label)}</div>
-        <div class="muted">${this._date(bill.start_date)} – ${this._date(bill.end_date)}${bill.note ? ` · ${esc(bill.note)}` : ""}</div></div>
+      <div class="card-head"><div class="grow"><div class="card-title">${esc(this._billTitle(details))}</div>
+        <div class="muted">${esc(this._t("billing_year"))} ${esc(details.year_label)}${bill.note ? ` · ${esc(bill.note)}` : ""}</div></div>
         <span class="badge result-badge ${cls}">${this._signedResult(result)}</span>
         <button class="icon admin-only" data-action="edit-bill" data-id="${bill.id}" title="${esc(this._t("edit"))}"><ha-icon icon="mdi:pencil"></ha-icon></button>
         <button class="icon admin-only" data-action="delete-bill" data-id="${bill.id}" title="${esc(this._t("delete"))}"><ha-icon icon="mdi:delete"></ha-icon></button></div>
@@ -2885,9 +3003,10 @@ class EnergyTrackerPanel extends HTMLElement {
         ${bill.reading_end !== null && bill.reading_end !== undefined ? `<span>${esc(this._t("reading_bill_end"))}: <strong>${this._num(bill.reading_end, 2)}</strong>${bill.reading_end_estimated ? ` (${esc(this._t("estimated_short"))})` : ""}</span>` : ""}
         ${bill.unit_price ? `<span>${esc(this._t("energy_cost"))}: <strong>${this._priceText(bill.unit_price, meter, bill.conversion_factor)}</strong></span>` : ""}
         ${bill.base_price ? `<span>${esc(this._t("base_cost"))}: <strong>${this._money(bill.base_price)} ${esc(this._t("per_month"))}</strong></span>` : ""}
+        ${factorText ? `<span>${esc(this._t("factor_short"))}: <strong>${esc(factorText)}</strong></span>` : ""}
         ${bill.new_advance !== null && bill.new_advance !== undefined ? `<span>${esc(this._t("new_advance"))}: <strong>${this._money(bill.new_advance)}</strong>${bill.new_advance_from ? ` ${esc(this._t("advance_from"))} ${this._date(bill.new_advance_from)}` : ""}</span>` : ""}
         ${dev.consumption ? `<span>${esc(this._t("deviation"))} ${esc(this._t("consumption"))}: <strong>${dev.consumption.diff > 0 ? "+" : ""}${this._num(dev.consumption.pct ?? 0, 1)} %</strong></span>` : ""}
-        ${dev.plausibility?.warning ? `<span class="warn-chip" title="${esc(this._plausibilityText(dev.plausibility, meter))}">⚠ ${esc(this._t("plausibility_short", { pct: `${dev.plausibility.pct > 0 ? "+" : ""}${this._num(dev.plausibility.pct, 0)}` }))}</span>` : ""}
+        ${this._plausibilityNote(dev.plausibility, meter, bill.id)}
         ${dev.total_cost ? `<span>${esc(this._t("deviation"))} ${esc(this._t("cost"))}: <strong>${dev.total_cost.diff > 0 ? "+" : ""}${this._money(dev.total_cost.diff)}</strong></span>` : ""}
       </div></div>`;
   }
@@ -2935,13 +3054,15 @@ class EnergyTrackerPanel extends HTMLElement {
 
   _currentPhase(c) {
     const today = this._data.today;
-    let phase = { unit_price: c.unit_price, base_price: c.base_price, conversion_factor: c.conversion_factor };
+    const gas = (item) => ({ calorific_value: item.calorific_value ?? null, z_number: item.z_number ?? null });
+    let phase = { unit_price: c.unit_price, base_price: c.base_price, conversion_factor: c.conversion_factor, ...gas(c) };
     for (const pc of [...(c.price_changes || [])].sort((a, b) => (a.date < b.date ? -1 : 1))) {
       if (pc.date > today) break;
       phase = {
         unit_price: pc.unit_price ?? phase.unit_price,
         base_price: pc.base_price ?? phase.base_price,
         conversion_factor: pc.conversion_factor ?? phase.conversion_factor,
+        ...(pc.conversion_factor ? gas(pc) : gas(phase)),
       };
     }
     let advance = c.advance_payment;
@@ -2969,18 +3090,25 @@ class EnergyTrackerPanel extends HTMLElement {
         <span>${esc(this._t("energy_cost"))}${tag}: <strong>${this._priceText(current.unit_price || 0, meter, factor)}</strong></span>
         <span>${esc(this._t("base_cost"))}: <strong>${this._money(current.base_price || 0)} ${esc(this._t("per_month"))}</strong></span>
         <span>${esc(this._t("advance"))}: <strong>${this._money(current.advance_payment || 0)}</strong> · ${c.payments_per_year || 12}× · ${esc(this._t("payment_day"))} ${c.payment_day || 1}.</span>
-        ${factor && factor !== 1 ? `<span>${esc(this._t("conversion_factor", { unit: meter.unit }))}: <strong>${this._num(factor, 4)}</strong></span>` : ""}
+        ${factor && factor !== 1 ? `<span>${esc(this._t("conversion_factor", { unit: meter.unit }))}: <strong>${esc(this._factorText(factor, current))}</strong></span>` : ""}
       </div>
       ${prices.length || changes.length ? this._contractTimeline(c, meter) : ""}</div>`;
   }
 
+  /** "10,4003" or "10,4003 (11,2 × 0,9286)" if calculated from calorific value and z-number. */
+  _factorText(factor, item) {
+    const base = formatFactor(factor, this._lang);
+    if (!item?.calorific_value || !item?.z_number) return base;
+    return `${base} (${formatInputNumber(item.calorific_value, this._lang, 4)} × ${formatInputNumber(item.z_number, this._lang, 5)})`;
+  }
+
   _contractTimeline(c, meter) {
     const showFactor = meter.type === "gas" || (c.conversion_factor && c.conversion_factor !== 1);
-    const priceText = (unit, base, conv) =>
+    const priceText = (unit, base, conv, gasOf = null) =>
       [
         unit !== null && unit !== undefined ? this._priceText(unit, meter, conv ?? c.conversion_factor) : null,
         base !== null && base !== undefined ? `${this._money(base)} ${esc(this._t("per_month"))}` : null,
-        showFactor && conv !== null && conv !== undefined ? `${esc(this._t("factor_short"))} ${this._num(conv, 4)}` : null,
+        showFactor && conv !== null && conv !== undefined ? `${esc(this._t("factor_short"))} ${esc(this._factorText(conv, gasOf))}` : null,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -2989,16 +3117,85 @@ class EnergyTrackerPanel extends HTMLElement {
     const advanceStatus = changeStatus((c.advance_changes || []).map((ch) => ch.date), today, c.start_date, c.end_date);
     const startStatus = priceStatus.get(c.start_date) || advanceStatus.get(c.start_date) || null;
     const events = [
-      ...newestFirst(c.price_changes).map((pc) => ({ date: pc.date, order: 1, kind: "price", status: priceStatus.get(pc.date), text: priceText(pc.unit_price, pc.base_price, pc.conversion_factor) + (pc.note ? ` · ${esc(pc.note)}` : "") })),
+      ...newestFirst(c.price_changes).map((pc) => ({ date: pc.date, order: 1, kind: "price", status: priceStatus.get(pc.date), text: priceText(pc.unit_price, pc.base_price, pc.conversion_factor, pc) + (pc.note ? ` · ${esc(pc.note)}` : "") })),
       ...newestFirst(c.advance_changes).map((ch) => ({ date: ch.date, order: 2, kind: "advance", status: advanceStatus.get(ch.date), text: this._money(ch.amount) })),
     ];
     if (c.end_date) events.push({ date: c.end_date, order: 0, kind: "end", text: "" });
     // newest first; the contract start (start prices) is always at the bottom
     events.sort((a, b) => (a.date === b.date ? a.order - b.order : a.date < b.date ? 1 : -1));
-    events.push({ date: c.start_date, kind: "start", status: startStatus, text: priceText(c.unit_price, c.base_price, c.conversion_factor) + ` · ${esc(this._t("advance"))} ${this._money(c.advance_payment || 0)}` });
+    events.push({ date: c.start_date, kind: "start", status: startStatus, text: priceText(c.unit_price, c.base_price, c.conversion_factor, c) + ` · ${esc(this._t("advance"))} ${this._money(c.advance_payment || 0)}` });
     return `<details class="timeline" ${events.length <= 8 ? "open" : ""}><summary>${esc(this._t("timeline"))} (${events.length})</summary><ol>
       ${events.map((e) => `<li class="tl-${e.kind}"><span class="tl-date">${this._date(e.date)}</span><span class="tl-kind">${esc(this._t(`timeline_${e.kind}`))}</span><span>${e.text}</span>${this._badge(e.status)}</li>`).join("")}
       </ol></details>`;
+  }
+
+  /**
+   * Conversion factor input: directly or from calorific value x z-number (gas).
+   * names=true: inputs carry form names (conversion_factor, calorific_value, z_number);
+   * otherwise they are read via _readFactorWidget (rows of the price changes).
+   */
+  _factorWidget(item = {}, { names = false, fallback = "", placeholder = "" } = {}) {
+    const dec = 'type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)*" autocomplete="off"';
+    const plain = (value) => (value === null || value === undefined || value === "" ? "" : esc(this._plain(value)));
+    const calc = Boolean(item.calorific_value && item.z_number);
+    const nm = (name) => (names ? `name="${name}"` : "");
+    const factor = item.conversion_factor ?? fallback;
+    const result = calc ? factorFromGasValues(item.calorific_value, item.z_number) : null;
+    return `<span class="factor-widget ${calc ? "mode-calc" : "mode-direct"}" data-gas="widget">
+      <select data-gas="mode" ${nm("factor_mode")} title="${esc(this._t("factor_short"))}">
+        <option value="direct" ${calc ? "" : "selected"}>${esc(this._t("factor_mode_direct"))}</option>
+        <option value="calc" ${calc ? "selected" : ""}>${esc(this._t("factor_mode_calc"))}</option></select>
+      <input ${dec} class="direct-only" data-gas="factor" ${nm("conversion_factor")} value="${plain(factor)}" placeholder="${esc(placeholder || this._t("factor_short"))}" title="${esc(this._t("factor_short"))}">
+      <span class="calc-only gas-calc">
+        <input ${dec} data-gas="calorific" ${nm("calorific_value")} value="${plain(item.calorific_value)}" placeholder="${esc(this._t("calorific_value"))}" title="${esc(this._t("calorific_value"))}">
+        <span>×</span>
+        <input ${dec} data-gas="z" ${nm("z_number")} value="${plain(item.z_number)}" placeholder="${esc(this._t("z_number"))}" title="${esc(this._t("z_number"))}">
+        <span>=</span><output data-gas="result">${esc(formatFactor(result, this._lang))}</output></span></span>`;
+  }
+
+  /** Keep the widget consistent: mode class, calculated factor (also written into the factor input). */
+  _updateFactorWidget(widget) {
+    const mode = widget.querySelector('[data-gas="mode"]').value;
+    widget.classList.toggle("mode-calc", mode === "calc");
+    widget.classList.toggle("mode-direct", mode !== "calc");
+    if (mode !== "calc") return;
+    const factor = factorFromGasValues(widget.querySelector('[data-gas="calorific"]').value, widget.querySelector('[data-gas="z"]').value);
+    widget.querySelector('[data-gas="result"]').textContent = Number.isNaN(factor) ? "?" : formatFactor(factor, this._lang);
+    widget.querySelector('[data-gas="factor"]').value = typeof factor === "number" && !Number.isNaN(factor) ? formatInputNumber(factor, this._lang, 7) : "";
+  }
+
+  /**
+   * Values of a factor widget: {ok, conversion_factor, calorific_value, z_number}.
+   * Calculation mode needs both values (or none: factor unchanged); direct mode clears them.
+   */
+  _readFactorWidget(widget) {
+    if (!widget) return { ok: true, conversion_factor: undefined, calorific_value: undefined, z_number: undefined };
+    const value = (key) => widget.querySelector(`[data-gas="${key}"]`).value.trim();
+    const parse = (text) => {
+      const number = parseNum(text);
+      return number === undefined || Number.isNaN(number) ? null : number;
+    };
+    if (widget.querySelector('[data-gas="mode"]').value !== "calc") {
+      return { ok: true, conversion_factor: parse(value("factor")), calorific_value: null, z_number: null };
+    }
+    const cv = value("calorific");
+    const z = value("z");
+    if (!cv && !z) return { ok: true, conversion_factor: null, calorific_value: null, z_number: null };
+    const factor = factorFromGasValues(cv, z);
+    if (factor === null || Number.isNaN(factor)) return { ok: false };
+    return { ok: true, conversion_factor: factor, calorific_value: parse(cv), z_number: parse(z) };
+  }
+
+  /** Ask before saving gas values outside the usual ranges. */
+  _confirmGasValues(list) {
+    for (const values of list) {
+      for (const issue of gasValueIssues(values)) {
+        const fmt = (v) => new Intl.NumberFormat(this._lang, { maximumFractionDigits: 7 }).format(v);
+        const text = this._t(`confirm_gas_${issue.field}`, { value: fmt(issue.value), min: fmt(issue.min), max: fmt(issue.max) });
+        if (!confirm(text)) return false;
+      }
+    }
+    return true;
   }
 
   _contractForm(meter, c) {
@@ -3007,8 +3204,8 @@ class EnergyTrackerPanel extends HTMLElement {
       const value = c?.[key] ?? def;
       return esc(typeof value === "number" ? this._plain(value) : value);
     };
-    const showFactor = meter.type === "gas" || (c?.conversion_factor && c.conversion_factor !== 1);
     const factor = c?.conversion_factor ?? (meter.unit === "m³" && meter.type === "gas" ? 10.5 : 1);
+    const showFactor = unitsDiffer(meter, factor);
     const cent = this._cent(meter, factor);
     const dec = 'type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)*" autocomplete="off"';
     const today = this._data.today;
@@ -3035,7 +3232,7 @@ class EnergyTrackerPanel extends HTMLElement {
         <label class="field"><span>${esc(this._t("notice_period"))}</span><input name="notice_period" value="${v("notice_period")}" placeholder="1 Monat"></label>
         <label class="field"><span>${esc(this._unitPriceLabel(meter, factor))}</span><input ${this._priceInputAttrs(cent)} name="unit_price" value="${esc(priceInputValue(c?.unit_price, cent, this._lang))}" placeholder="${cent ? "39,8" : "4,25"}"></label>
         <label class="field"><span>${esc(this._t("base_price", { currency: cur }))}</span><input ${dec} name="base_price" value="${v("base_price")}" placeholder="12,50"></label>
-        ${showFactor ? `<label class="field"><span>${esc(this._t("conversion_factor", { unit: meter.unit }))}</span><input ${dec} name="conversion_factor" value="${v("conversion_factor", meter.unit === "m³" ? 10.5 : 1)}"><small>${esc(this._t("conversion_hint"))}</small></label>` : ""}
+        ${showFactor ? `<div class="field wide"><span>${esc(this._t("conversion_factor", { unit: meter.unit }))}</span>${this._factorWidget(c || {}, { names: true, fallback: 10.5 })}<small>${esc(this._t("conversion_hint"))}</small></div>` : ""}
         <label class="field"><span>${esc(this._t("advance_payment", { currency: cur }))}</span><input ${dec} name="advance_payment" value="${v("advance_payment")}" placeholder="85"></label>
         <label class="field"><span>${esc(this._t("payments_per_year"))}</span><select name="payments_per_year">
           <option value="12" ${perYear === 12 ? "selected" : ""}>${esc(this._t("payments_12"))}</option>
@@ -3073,9 +3270,15 @@ class EnergyTrackerPanel extends HTMLElement {
       <input type="date" data-field="date" value="${esc(item.date || "")}">
       <input ${this._priceInputAttrs(ctx.cent)} data-field="unit_price" value="${esc(priceInputValue(item.unit_price, ctx.cent, this._lang))}" placeholder="${esc(ctx.cent ? "ct/kWh" : this._t("energy_cost"))}" title="${esc(ctx.unitLabel || "")}">
       <input ${dec} data-field="base_price" value="${plain(item.base_price)}" placeholder="${esc(this._t("base_cost"))}" title="${esc(this._t("base_price", { currency: cur }))}">
-      ${ctx.showFactor ? `<input ${dec} data-field="conversion_factor" value="${plain(item.conversion_factor)}" placeholder="${esc(this._t("factor_short"))}">` : ""}
+      ${ctx.showFactor ? this._factorWidget(item) : ""}
       <input class="note-input" data-field="note" value="${esc(item.note || "")}" placeholder="${esc(this._t("note"))}">
       ${this._badge(item.date ? ctx.priceStatus?.get(item.date) : null)}${remove}</div>`;
+  }
+
+  /** Suggested kind of a stored bill (from the billing data), else "annual". */
+  _billKindSuggestion(bill) {
+    const details = bill ? this._billing[bill.meter_id]?.bills?.find((d) => d.bill.id === bill.id) : null;
+    return details?.kind_suggested || "annual";
   }
 
   _billForm(meter, bill, data) {
@@ -3099,10 +3302,14 @@ class EnergyTrackerPanel extends HTMLElement {
       <form data-form="bill" class="form-grid">
         <label class="field"><span>${esc(this._t("period_from"))}</span><input type="date" name="start_date" required value="${esc(start || "")}"></label>
         <label class="field"><span>${esc(this._t("period_to"))}</span><input type="date" name="end_date" required value="${esc(end || "")}"></label>
-        <label class="field"><span>${esc(this._t("bill_consumption"))}</span><input ${dec} name="consumption" value="${num("consumption")}"></label>
+        <label class="field"><span>${esc(this._t("bill_kind"))}</span><select name="kind">
+          <option value="" ${bill?.kind ? "" : "selected"} data-auto="1">${esc(this._t("kind_auto", { kind: this._t(`kind_${this._billKindSuggestion(bill)}`) }))}</option>
+          ${["annual", "interim", "final"].map((k) => `<option value="${k}" ${bill?.kind === k ? "selected" : ""}>${esc(this._t(`kind_${k}`))}</option>`).join("")}</select></label>
+        <label class="field"><span>${esc(this._t("bill_consumption"))}</span><input ${dec} name="consumption" value="${num("consumption")}"><small class="consumption-hint"></small></label>
         <label class="field"><span>${esc(this._t("unit"))}</span><select name="consumption_unit">
           <option value="meter" ${bill?.consumption_unit !== "billing" ? "selected" : ""}>${esc(this._t("unit_meter", { unit: meter.unit }))}</option>
           <option value="billing" ${bill?.consumption_unit === "billing" ? "selected" : ""}>${esc(this._t("unit_billing"))}</option></select></label>
+        <div class="wide bill-check chips"></div>
         <label class="field"><span>${esc(this._t("bill_total_cost"))} (${esc(cur)})</span><input ${dec} name="total_cost" value="${num("total_cost")}"></label>
         <label class="field"><span>${esc(this._t("bill_advances"))} (${esc(cur)})</span><input ${dec} name="advances_paid" value="${num("advances_paid")}"></label>
         <label class="field"><span>${esc(this._t("bill_result"))}</span><select name="result_type">
@@ -3122,7 +3329,7 @@ class EnergyTrackerPanel extends HTMLElement {
           <div class="change-row">
             <span>${esc(this._unitPriceLabel(meter, bill?.conversion_factor))}</span><input ${this._priceInputAttrs(this._cent(meter, bill?.conversion_factor))} name="unit_price" value="${esc(priceInputValue(bill?.unit_price, this._cent(meter, bill?.conversion_factor), this._lang))}">
             <span>${esc(this._t("base_cost"))}</span><input ${dec} name="base_price" value="${num("base_price")}" title="${esc(this._t("base_price", { currency: cur }))}">
-            ${meter.type === "gas" ? `<span>${esc(this._t("factor_short"))}</span><input ${dec} name="conversion_factor" value="${num("conversion_factor")}">` : ""}
+            ${unitsDiffer(meter, bill?.conversion_factor) ? `<span>${esc(this._t("factor_short"))}</span>${this._factorWidget(bill || {}, { names: true })}` : ""}
           </div>
         </fieldset>
         <label class="field wide"><span>${esc(this._t("note"))}</span><input name="note" value="${esc(bill?.note || "")}"></label>
@@ -3583,6 +3790,16 @@ class EnergyTrackerPanel extends HTMLElement {
         s.billingIndex[s.meterId] = Number(el.dataset.idx);
         await this._loadBilling();
         break;
+      case "bill-switch-unit":
+        await this._mutate("bill/save", { bill_id: el.dataset.id, consumption_unit: el.dataset.unit });
+        break;
+      case "bill-form-unit": {
+        const form = el.closest('form[data-form="bill"]');
+        form.elements.consumption_unit.value = el.dataset.unit;
+        this._suggestBillConsumption(form);
+        this._scheduleBillCheck(0);
+        break;
+      }
       case "new-bill":
         s.showBillForm = true;
         s.editBill = null;
@@ -3631,8 +3848,146 @@ class EnergyTrackerPanel extends HTMLElement {
     }
   }
 
+  /** Live updates while typing: gas factor widget, bill form check and consumption suggestion. */
+  _onInput(ev) {
+    const el = ev.composedPath()[0];
+    if (!el?.closest) return;
+    const widget = el.dataset?.gas ? el.closest('[data-gas="widget"]') : null;
+    if (widget) this._updateFactorWidget(widget);
+    const form = el.closest('form[data-form="bill"]');
+    if (!form) return;
+    if (el.name === "consumption") el.dataset.auto = "";
+    if (["reading_start", "reading_end", "consumption_unit"].includes(el.name) || widget) this._suggestBillConsumption(form);
+    this._scheduleBillCheck();
+  }
+
+  /** Consumption from the bill readings (only fills an empty or previously suggested field). */
+  _suggestBillConsumption(form) {
+    const meter = this._meter(this._state.meterId);
+    const field = form.elements.consumption;
+    const hint = form.querySelector(".consumption-hint");
+    const unit = form.elements.consumption_unit.value;
+    let factor = null;
+    if (unit === "billing") {
+      const widget = form.querySelector('[data-gas="widget"]');
+      factor = widget ? this._readFactorWidget(widget).conversion_factor : null;
+      if (!factor) factor = this._contractFactorAt(meter.id, form.elements.end_date.value);
+    }
+    const value = suggestConsumption({ readingStart: form.elements.reading_start.value, readingEnd: form.elements.reading_end.value, unit, factor });
+    const auto = field.dataset.auto === "1";
+    if (value === null) {
+      if (auto) {
+        field.value = "";
+        field.dataset.auto = "";
+      }
+      hint.textContent = "";
+      return;
+    }
+    if (field.value.trim() && !auto) {
+      hint.textContent = "";
+      return;
+    }
+    field.value = formatInputNumber(value, this._lang, 3);
+    field.dataset.auto = "1";
+    hint.textContent = this._t("consumption_suggested");
+  }
+
+  /** Conversion factor of the contract valid on a day (price changes included), null if unknown. */
+  _contractFactorAt(meterId, day) {
+    if (!day) return null;
+    const contract = this._data.contracts
+      .filter((c) => c.meter_id === meterId && c.start_date <= day && (!c.end_date || c.end_date >= day))
+      .sort((a, b) => (a.start_date < b.start_date ? 1 : -1))[0];
+    if (!contract) return null;
+    let factor = contract.conversion_factor;
+    for (const pc of [...(contract.price_changes || [])].sort((a, b) => (a.date < b.date ? -1 : 1))) {
+      if (pc.date <= day && pc.conversion_factor) factor = pc.conversion_factor;
+    }
+    return factor && factor !== 1 ? factor : null;
+  }
+
+  _scheduleBillCheck(delay = 400) {
+    clearTimeout(this._billCheckTimer);
+    this._billCheckTimer = setTimeout(() => this._checkBillForm(), delay);
+  }
+
+  /** Plausibility of the bill in the form (same check as after saving) and the suggested kind. */
+  async _checkBillForm() {
+    const form = this.shadowRoot.querySelector('form[data-form="bill"]');
+    if (!form) return;
+    const box = form.querySelector(".bill-check");
+    const payload = this._billPayload(form, { check: true });
+    if (!payload || !payload.start_date || !payload.end_date || payload.end_date < payload.start_date) {
+      box.innerHTML = "";
+      return;
+    }
+    const seq = (this._billCheckSeq = (this._billCheckSeq || 0) + 1);
+    let result;
+    try {
+      result = await this._ws("bill/check", payload);
+    } catch (_err) {
+      return;
+    }
+    if (seq !== this._billCheckSeq || !form.isConnected) return;
+    const meter = this._meter(this._state.meterId);
+    box.innerHTML = this._plausibilityNote(result.plausibility, meter);
+    const auto = form.elements.kind.querySelector('option[value=""]');
+    if (auto) auto.textContent = this._t("kind_auto", { kind: this._t(`kind_${result.kind_suggested}`) });
+  }
+
+  /** Bill payload from the form; null if the gas values are incomplete. check: for bill/check. */
+  _billPayload(form, { check = false } = {}) {
+    const s = this._state;
+    const data = Object.fromEntries(new FormData(form));
+    const meter = this._meter(s.meterId);
+    const gas = this._readFactorWidget(form.querySelector('[data-gas="widget"]'));
+    if (!gas.ok && !check) return null;
+    const factor = gas.ok ? gas.conversion_factor : null;
+    const cent = this._cent(meter, factor);
+    let unitPrice = parsePriceInput(data.unit_price, cent);
+    if (unitPrice === undefined || (unitPrice !== null && Number.isNaN(unitPrice))) unitPrice = null;
+    const num = (key) => {
+      const value = parseNum(String(data[key] ?? "").replace(/^-/, ""));
+      if (value === undefined || Number.isNaN(value)) return null;
+      return String(data[key]).trim().startsWith("-") ? -value : value;
+    };
+    const amount = num("result_amount");
+    const payload = {
+      meter_id: s.meterId,
+      start_date: data.start_date,
+      end_date: data.end_date,
+      kind: data.kind || null,
+      consumption: num("consumption"),
+      consumption_unit: data.consumption_unit,
+      total_cost: num("total_cost"),
+      advances_paid: num("advances_paid"),
+      balance: data.result_type === "auto" || amount === null ? null : data.result_type === "refund" ? Math.abs(amount) : -Math.abs(amount),
+      new_advance: num("new_advance"),
+      new_advance_from: data.new_advance_from || null,
+      reading_start: num("reading_start"),
+      reading_end: num("reading_end"),
+      reading_end_estimated: Boolean(form.elements.reading_end_estimated?.checked),
+      unit_price: unitPrice,
+      base_price: num("base_price"),
+      note: data.note || null,
+    };
+    if (gas.conversion_factor !== undefined) {
+      payload.conversion_factor = factor;
+      payload.calorific_value = gas.ok ? gas.calorific_value : null;
+      payload.z_number = gas.ok ? gas.z_number : null;
+    }
+    if (s.editBill) payload.bill_id = s.editBill;
+    if (!check) payload.take_readings = Boolean(form.elements.take_readings?.checked);
+    return payload;
+  }
+
   async _onChange(ev) {
     const el = ev.composedPath()[0];
+    if (el?.dataset?.gas || el?.name === "kind") {
+      // selects only fire "change"
+      this._onInput(ev);
+      return;
+    }
     const bind = el?.dataset?.bind;
     if (!bind) return;
     const s = this._state;
@@ -3707,28 +4062,40 @@ class EnergyTrackerPanel extends HTMLElement {
     } else if (kind === "contract") {
       const num = (key) => parseNum(data[key]);
       const meter = this._meter(s.meterId);
-      const factorInput = num("conversion_factor");
+      const main = this._readFactorWidget(form.querySelector('.field [data-gas="widget"]'));
+      const rowElements = (list) => [...form.querySelectorAll(`.change-row[data-list="${list}"]`)];
+      const rowValues = (row) => Object.fromEntries([...row.querySelectorAll("[data-field]")].map((input) => [input.dataset.field, input.value.trim()]));
+      const rowGas = rowElements("pc").map((row) => this._readFactorWidget(row.querySelector('[data-gas="widget"]')));
+      if (!main.ok || rowGas.some((g) => !g.ok)) {
+        this._toast(this._t("factor_incomplete"), true);
+        return;
+      }
+      const factorInput = main.conversion_factor ?? undefined;
       const cent = this._cent(meter, factorInput ?? (meter.type === "gas" ? 10.5 : 1));
       const optional = (value) => (value === undefined || Number.isNaN(value) ? null : value);
-      const rows = (list) =>
-        [...form.querySelectorAll(`.change-row[data-list="${list}"]`)].map((row) =>
-          Object.fromEntries([...row.querySelectorAll("[data-field]")].map((input) => [input.dataset.field, input.value.trim()]))
-        );
-      const changes = rows("chg")
+      const changes = rowElements("chg")
+        .map(rowValues)
         .map((r) => ({ date: r.date, amount: parseNum(r.amount) }))
         .filter((r) => r.date && r.amount !== undefined && !Number.isNaN(r.amount));
-      const priceChanges = rows("pc")
+      const priceChanges = rowElements("pc")
+        .map((row, idx) => ({ ...rowValues(row), gas: rowGas[idx] }))
         .filter((r) => r.date)
-        .map((r) => ({
-          date: r.date,
-          unit_price: optional(parsePriceInput(r.unit_price, cent)),
-          base_price: optional(parseNum(r.base_price)),
-          conversion_factor: r.conversion_factor === undefined ? null : optional(parseNum(r.conversion_factor)),
-          note: r.note || "",
-        }));
+        .map((r) => {
+          const change = {
+            date: r.date,
+            unit_price: optional(parsePriceInput(r.unit_price, cent)),
+            base_price: optional(parseNum(r.base_price)),
+            conversion_factor: r.gas.conversion_factor ?? null,
+            note: r.note || "",
+          };
+          if (r.gas.calorific_value) change.calorific_value = r.gas.calorific_value;
+          if (r.gas.z_number) change.z_number = r.gas.z_number;
+          return change;
+        });
       const unitPrice = optional(parsePriceInput(data.unit_price, cent)) ?? 0;
       const unitLabel = this._priceUnit(meter, factorInput);
       if (!this._confirmPrices([unitPrice || null, ...priceChanges.map((p) => p.unit_price)], cent, unitLabel)) return;
+      if (main.conversion_factor !== undefined && !this._confirmGasValues([main, ...priceChanges])) return;
       const payload = {
         meter_id: s.meterId,
         provider: data.provider || null,
@@ -3739,7 +4106,9 @@ class EnergyTrackerPanel extends HTMLElement {
         unit_price: unitPrice,
         base_price: num("base_price") ?? 0,
         advance_payment: num("advance_payment") ?? 0,
-        conversion_factor: num("conversion_factor") ?? 1,
+        conversion_factor: main.conversion_factor ?? 1,
+        calorific_value: main.calorific_value ?? null,
+        z_number: main.z_number ?? null,
         payments_per_year: Number(data.payments_per_year) || 12,
         payment_day: Number(data.payment_day) || 1,
         first_payment: data.first_payment || null,
@@ -3755,40 +4124,15 @@ class EnergyTrackerPanel extends HTMLElement {
         this._render();
       }
     } else if (kind === "bill") {
+      const payload = this._billPayload(form);
+      if (!payload) {
+        this._toast(this._t("factor_incomplete"), true);
+        return;
+      }
       const billMeter = this._meter(s.meterId);
-      const billFactor = parseNum(data.conversion_factor);
-      const billCent = this._cent(billMeter, billFactor);
-      let billUnitPrice = parsePriceInput(data.unit_price, billCent);
-      if (billUnitPrice !== null && Number.isNaN(billUnitPrice)) billUnitPrice = null;
-      if (!this._confirmPrices([billUnitPrice], billCent, this._priceUnit(billMeter, billFactor))) return;
-      const num = (key) => {
-        const value = parseNum(String(data[key] ?? "").replace(/^-/, ""));
-        if (value === undefined || Number.isNaN(value)) return null;
-        return String(data[key]).trim().startsWith("-") ? -value : value;
-      };
-      const amount = num("result_amount");
-      const payload = {
-        meter_id: s.meterId,
-        start_date: data.start_date,
-        end_date: data.end_date,
-        consumption: num("consumption"),
-        consumption_unit: data.consumption_unit,
-        total_cost: num("total_cost"),
-        advances_paid: num("advances_paid"),
-        balance: data.result_type === "auto" || amount === null ? null : data.result_type === "refund" ? Math.abs(amount) : -Math.abs(amount),
-        new_advance: num("new_advance"),
-        new_advance_from: data.new_advance_from || null,
-        reading_start: num("reading_start"),
-        reading_end: num("reading_end"),
-        reading_end_estimated: Boolean(form.elements.reading_end_estimated?.checked),
-        unit_price: billUnitPrice,
-        base_price: num("base_price"),
-        conversion_factor: data.conversion_factor === undefined ? undefined : num("conversion_factor"),
-        take_readings: Boolean(form.elements.take_readings?.checked),
-        note: data.note || null,
-      };
-      if (payload.conversion_factor === undefined) delete payload.conversion_factor;
-      if (s.editBill) payload.bill_id = s.editBill;
+      const billFactor = payload.conversion_factor ?? undefined;
+      if (!this._confirmPrices([payload.unit_price], this._cent(billMeter, billFactor), this._priceUnit(billMeter, billFactor))) return;
+      if (payload.conversion_factor && !this._confirmGasValues([payload])) return;
       try {
         const result = await this._ws("bill/save", payload);
         const imported = result.imported_readings || [];
@@ -4115,6 +4459,23 @@ const STYLE = `
   .badge.source-mixed { background:rgba(251,140,0,.15); }
   .badge.source-bill_extrapolated { background:rgba(67,160,71,.10); }
   .chips span.warn-chip { background:rgba(251,140,0,.18); color:var(--warning-color, #e65100); }
+  .chips span.neutral-chip { background:rgba(3,169,244,.12); }
+  .chips span.warn-chip .chip-button, .chips span.neutral-chip .chip-button { margin-left:6px; padding:2px 8px; min-height:0; }
+  .chips span .chip-button { background:transparent; }
+  .bill-check:empty { display:none; }
+  .factor-widget { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .factor-widget select { max-width:100%; }
+  .factor-widget input { width:7em; min-width:0; }
+  .factor-widget .gas-calc { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .factor-widget output { font-weight:600; font-variant-numeric:tabular-nums; }
+  .factor-widget.mode-direct .calc-only, .factor-widget.mode-calc .direct-only { display:none; }
+  .change-row .factor-widget { flex:1 1 100%; }
+  .consumption-hint:empty { display:none; }
+  table.year-bills td.wrap { white-space:normal; }
+  table.year-bills tr.sum-row td { border-top:2px solid var(--divider-color); }
+  .small { font-size:12px; }
+  details.bill-compare { margin-top:8px; }
+  details.bill-compare summary { cursor:pointer; color:var(--primary-color); font-size:13px; }
   .badge.source-gap { background:rgba(158,158,158,.2); }
   .change-row .note-input { flex:1; min-width:120px; }
   .timeline ol { list-style:none; margin:8px 0 0; padding:0 0 0 12px; border-left:2px solid var(--divider-color); }

@@ -42,7 +42,7 @@ Die Idee stammt von der iOS-App „Energy Tracker“. Das hier ist eine eigenst�
 | Durchschnitt pro Tag | inkl. Datenqualität |
 | Prognose Kosten Abrechnungszeitraum | aktuelles Abrechnungsjahr; nur wenn ein Tarif im Zeitraum liegt |
 | Erwartete Erstattung (+) / Nachzahlung (−) | aktuelles Abrechnungsjahr; Attribute u. a. `billing_year`, Zählerstände, Abschläge, empfohlener Abschlag |
-| Letzte Abrechnung (Erstattung + / Nachzahlung −) | Ergebnis der zuletzt erfassten Abrechnung; Attribute: Zeitraum, Abweichung zur eigenen Berechnung |
+| Letzte Abrechnung (Erstattung + / Nachzahlung −) | Ergebnis des letzten abgeschlossenen Abrechnungsjahres mit Abrechnung (Summe aller Abrechnungen des Jahres); Attribute: Abrechnungsjahr, Zeitraum, Anzahl und einzelne Ergebnisse der Abrechnungen, Abweichung zur eigenen Berechnung |
 | Ablesung fällig (`binary_sensor`) | an, wenn die letzte Ablesung älter ist als die eingestellte Anzahl Tage; Attribute `days_since_last_reading`, `last_reading` |
 
 Kosten-Attribute haben zusätzlich `cost_coverage`: der Anteil der Tage (in %), für die ein Tarif erfasst ist. Unter 100 sind die Kosten unvollständig.
@@ -87,16 +87,19 @@ Der Reiter **Abrechnung** zeigt pro Zähler:
   - Bei mehreren Tarifen im Jahr (Preisänderung, Anbieterwechsel) eine Aufteilung nach Tarif. Der Arbeitspreis gilt für den Verbrauch der jeweiligen Tage, der Grundpreis zeitanteilig.
   - Die Liste der einzelnen Abschläge mit Datum, Betrag und „bezahlt/offen“.
   - Ist für das Jahr eine Abrechnung erfasst: **Eigene Berechnung vs. Abrechnung**.
+  - Gibt es **mehrere Abrechnungen** mit Enddatum im Jahr (z. B. Jahresabrechnung und Schlussrechnung beim Versorgerwechsel), stehen alle in einer Tabelle mit Kosten, Abschlägen und Ergebnis sowie einer **Summenzeile**. Verglichen wird die Summe mit der eigenen Berechnung für den gesamten Zeitraum der Abrechnungen. Der Vergleich jeder einzelnen Abrechnung lässt sich aufklappen. Fehlen bei einer Abrechnung Angaben, ist die Summe als unvollständig markiert.
 - **Hinweise zu fehlenden Tarifen**: Lücken zwischen Verträgen, die Zeit vor dem ersten Vertrag und abgelaufene Verträge. Tage ohne Tarif haben keine Kosten. Die Abdeckung wird überall angezeigt.
 - **Tarife & Verträge**: Verträge dürfen in der Vergangenheit liegen. Trägst du ältere Verträge nach, werden Kosten, Prognose und die Kostenstatistik im Energie-Dashboard rückwirkend neu berechnet.
-- **Abrechnungen des Versorgers**: Zeitraum, abgerechneter Verbrauch (in Zählereinheit oder Abrechnungseinheit, z. B. kWh bei Gas), Gesamtkosten, gezahlte Abschläge, Ergebnis (leer = Abschläge − Kosten), neuer Abschlag ab Datum und Notiz.
+- **Abrechnungen des Versorgers**: Zeitraum, **Art**, abgerechneter Verbrauch (in Zählereinheit oder Abrechnungseinheit, z. B. kWh bei Gas), Gesamtkosten, gezahlte Abschläge, Ergebnis (leer = Abschläge − Kosten), neuer Abschlag ab Datum und Notiz.
+  - **Art der Abrechnung:** Jahres-, Zwischen- oder Schlussrechnung, angezeigt als z. B. „Zwischenabrechnung 31.07.–07.09.2026“. Ohne Auswahl schlägt das Panel die Art vor: Beginnt innerhalb von 14 Tagen nach dem Ende ein Vertrag oder eine Abrechnung eines **anderen Anbieters**, ist es eine Schlussrechnung. Sonst ist es bei weniger als 300 Tagen eine Zwischenabrechnung, ab 300 Tagen eine Jahresabrechnung.
+  - Abschläge vergleicht die Integration bei kurzen Abrechnungen nur, wenn im Zeitraum laut Vertrag Abschläge fällig waren.
 
 **Preisänderung erfassen**
 
 Bleibt der Versorger gleich, ändern sich aber die Preise, legst du keinen neuen Vertrag an. Stattdessen:
 
 1. Reiter **Abrechnung** → beim Vertrag auf den Stift klicken.
-2. Unter **Preisänderungen** mit **„+ Zeile hinzufügen“** eine neue Zeile anlegen und ausfüllen: Datum, ab dem die neuen Preise gelten, Arbeitspreis, Grundpreis, bei Gas optional der neue Umrechnungsfaktor, und eine Notiz.
+2. Unter **Preisänderungen** mit **„+ Zeile hinzufügen“** eine neue Zeile anlegen und ausfüllen: Datum, ab dem die neuen Preise gelten, Arbeitspreis, Grundpreis, bei Gas optional der neue Umrechnungsfaktor (direkt oder aus Brennwert und Zustandszahl), und eine Notiz.
    - Leere Felder übernehmen den bisherigen Wert. Ändert sich nur der Grundpreis, trägst du nur diesen ein.
    - Die Preise im Vertrag selbst sind die Startpreise ab Vertragsbeginn.
    - Du kannst beliebig viele Zeilen hinzufügen. Bereits eingetragene Werte bleiben dabei erhalten.
@@ -124,6 +127,16 @@ Regeln:
 - Die **Zeitleiste** beim Vertrag listet Preisänderungen, Abschlagsänderungen und Vertragsende, die neueste oben, mit den Badges „aktuell“ und „geplant“. Der Vertragsbeginn mit den Startpreisen steht immer unten.
 - Die Preise auf der Vertragskarte sind die heute gültigen (markiert mit „aktuell“).
 
+**Umrechnungsfaktor Gas**
+
+Wird in m³ gezählt, aber in kWh abgerechnet, gibt es beim Vertrag, bei jeder Preisänderung und bei der Abrechnung eine Auswahl:
+
+- **Faktor direkt**: den Umrechnungsfaktor eintragen, z. B. `10,4`.
+- **aus Brennwert und Zustandszahl**: Brennwert (kWh/m³) und Zustandszahl eintragen, wie auf der Rechnung. Den Faktor (Brennwert × Zustandszahl, 4–7 Nachkommastellen) zeigt das Panel sofort an und speichert ihn.
+- Komma und Punkt werden akzeptiert. Beim Bearbeiten ist die zuletzt benutzte Variante vorausgewählt.
+- Liegt der Brennwert außerhalb von 8–13, die Zustandszahl außerhalb von 0,80–1,05 oder der Faktor außerhalb von 7–14, fragt das Panel vor dem Speichern nach.
+- Gerechnet wird immer mit dem Faktor. Brennwert und Zustandszahl werden nur zur Information gespeichert.
+
 **Abschläge**
 
 - Pro Vertrag: Betrag, Anzahl pro Jahr (12 oder 11), Fälligkeitstag und optional das Datum der ersten Zahlung (Standard: erster Fälligkeitstag ab Vertragsbeginn).
@@ -144,8 +157,13 @@ Abrechnungen lassen sich für jeden Zeitraum erfassen, auch ohne Ablesungen oder
    - Gibt es für einen Tag schon eine Ablesung, bleibt sie unverändert.
    - Hat der Versorger den Endstand nur geschätzt, setzt du **„Endstand ist geschätzt“**. Dann wird nur der Anfangsstand übernommen.
    - Passt ein Stand nicht zu den vorhandenen Ablesungen (z. B. höher als eine spätere Ablesung), wird er nicht übernommen und als Hinweis angezeigt.
-5. **Plausibilitätsprüfung:** Weicht der Verbrauch laut Abrechnung (umgerechnet in die Zählereinheit) um mehr als 25 % vom Verbrauch aus deinen eigenen Ablesungen im selben Zeitraum ab, erscheint beim Speichern und in der Liste der Abrechnungen eine Warnung. Gespeichert wird trotzdem. Geprüft wird nur, wenn deine Ablesungen mindestens 80 % des Zeitraums abdecken. Häufige Ursache ist die falsche Einheit (kWh statt m³).
-6. Ältere **Verträge mit Preisänderungen** nachtragen. Dann rechnet die Integration auch die Jahre ohne erfasste Abrechnung.
+5. Sind Anfangs- und Endstand eingetragen und ist der Verbrauch leer, schlägt das Formular den Verbrauch vor. Er wird in der gewählten Einheit angegeben, bei kWh mit dem Umrechnungsfaktor.
+6. **Plausibilitätsprüfung**, schon im Formular vor dem Speichern und danach in der Liste der Abrechnungen:
+   - Weicht der Verbrauch laut Abrechnung (umgerechnet in die Zählereinheit) um mehr als 25 % vom Verbrauch aus deinen eigenen Ablesungen im selben Zeitraum ab, erscheint eine Warnung. Gespeichert wird trotzdem. Geprüft wird nur, wenn deine Ablesungen mindestens 80 % des Zeitraums abdecken.
+   - **Einheit verwechselt:** Passt der Wert zur anderen Einheit (Abweichung etwa um den Umrechnungsfaktor, ±25 %, oder Verbrauch ≈ (Endstand − Anfangsstand) × Faktor), steht statt der Warnung „Verbrauch scheint in kWh angegeben – Einheit umstellen?“. Der Knopf **„Einheit umstellen“** stellt die Einheit um und speichert.
+   - **Ohne Umrechnungsfaktor** (weder in der Abrechnung noch in einem Tarif) wird bei unterschiedlichen Einheiten nicht geprüft: „Nicht prüfbar – Umrechnungsfaktor fehlt“.
+   - **Mehrere Abrechnungen im selben Abrechnungsjahr:** Weichen einzelne Abrechnungen ab, liegt die Summe aber innerhalb von 25 %, erscheint keine Warnung. Stattdessen steht dort der neutrale Hinweis „Zusammen mit <andere Abrechnung> plausibel“. Das passiert z. B., wenn der Versorger Verbrauch der Jahresabrechnung erst in der Schlussrechnung abrechnet.
+7. Ältere **Verträge mit Preisänderungen** nachtragen. Dann rechnet die Integration auch die Jahre ohne erfasste Abrechnung.
 
 In der **Auswertung** gibt es zusätzlich die Auflösung **Abrechnungsjahr**: die Monate eines Abrechnungsjahres (z. B. 2025/26), auf Wunsch mit dem Vorjahreszeitraum zum Vergleich.
 

@@ -25,7 +25,8 @@ from .calc import (
     MEASURED,
     ConsumptionModel,
     Tariff,
-    bill_result,
+    bill_conversion_factor,
+    bills_summary,
     daterange,
     find_tariff,
     nearest_tariff,
@@ -138,6 +139,7 @@ def bill_days(
     bills: list[dict[str, Any]],
     today: date,
     extrapolate: bool = True,
+    units_differ: bool = False,
 ) -> dict[date, BillDay]:
     """Distribute the recorded bills over their days.
 
@@ -160,13 +162,14 @@ def bill_days(
         series = model.series(start, end, today)
         days = len(series)
         own_total = math.fsum(value for _, value, _ in series)
-        middle = start + (end - start) / 2
-        near = nearest_tariff(tariffs, middle)
-        factor = _num(bill.get("conversion_factor")) or (near.factor_at(middle) if near else 1.0)
+        # same factor logic as the plausibility check and the comparison
+        known_factor = bill_conversion_factor(bill, tariffs, units_differ)
+        factor = known_factor or 1.0
 
         consumption = _num(bill.get("consumption"))
         if consumption is not None and bill.get("consumption_unit") == "billing":
-            consumption = consumption / factor if factor else consumption
+            # without a factor the billed kWh cannot be converted: use the own readings
+            consumption = consumption / known_factor if known_factor else None
 
         base_price = _num(bill.get("base_price"))
         if base_price is not None:
@@ -466,9 +469,10 @@ def meter_cost_history(
     meter_unit: str,
     billing_month: int,
     mode: str,
+    units_differ: bool = False,
 ) -> list[dict[str, Any]]:
     """Cost history of one meter for the given periods."""
-    shares = bill_days(model, tariffs, bills, today)
+    shares = bill_days(model, tariffs, bills, today, units_differ=units_differ)
     data_start = model.first_day + timedelta(days=1) if model.first_day else None
     payments = [
         (pay_day, amount)
@@ -494,16 +498,15 @@ def meter_cost_history(
             matching = [b for b in bills if start <= parse_date(b["end_date"]) <= end]
             year["bill_count"] = len(matching)
             if matching:
-                paid = [_num(b.get("advances_paid")) for b in matching]
-                results = [bill_result(b) for b in matching]
-                if any(value is not None for value in paid):
-                    year["advances"] = math.fsum(value for value in paid if value is not None)
+                summary = bills_summary(matching)
+                if summary["advances_paid"] is not None:
+                    year["advances"] = summary["advances_paid"]
                     year["advances_source"] = SOURCE_BILL
-                if any(value is not None for value in results):
-                    year["result"] = math.fsum(value for value in results if value is not None)
+                if summary["result"] is not None:
+                    year["result"] = summary["result"]
                     year["result_source"] = SOURCE_BILL
                     # some bills without payments or result: sum of the known values only
-                    year["result_incomplete"] = any(value is None for value in paid + results)
+                    year["result_incomplete"] = summary["result_incomplete"]
             if year["result"] is None and year["advances"] is not None and year["status"] == STATUS_COMPLETE:
                 year["result"] = year["advances"] - year["total_cost"]
                 year["result_source"] = SOURCE_CALCULATED

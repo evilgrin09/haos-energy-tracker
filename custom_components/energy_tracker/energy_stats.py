@@ -24,7 +24,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.util import dt as dt_util
 
-from .calc import find_tariff
+from .calc import find_tariff, meter_units_differ
 from .const import DOMAIN
 from .costs import bill_days
 from .store import TrackerStore
@@ -108,7 +108,8 @@ def daily_values(
     if start > today:
         return None
     tariffs = store.tariffs(meter_id)
-    shares = bill_days(model, tariffs, store.meter_bills(meter_id), today)
+    units_differ = meter_units_differ(store.meters[meter_id], tariffs)
+    shares = bill_days(model, tariffs, store.meter_bills(meter_id), today, units_differ=units_differ)
     consumption: list[float] = []
     cost: list[float] = []
     for day, value, _kind in model.series(start, today, today):

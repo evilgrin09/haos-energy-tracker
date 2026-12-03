@@ -13,11 +13,15 @@ from .calc import (
     billing_forecast,
     billing_period_for,
     billing_periods,
+    bills_summary,
+    combined_plausibility,
     compare_bill,
     find_tariff,
+    meter_units_differ,
     parse_date,
     period_index,
     period_label,
+    suggest_bill_kind,
     summarize,
 )
 from .costs import calendar_years, meter_cost_history, sum_years
@@ -87,8 +91,10 @@ def meter_overview(store: TrackerStore, meter_id: str, today: date) -> dict[str,
         result["billing"] = billing_forecast(
             model, tariffs, billing_period_for(today, day, month), today, month
         )
-    if bills := store.meter_bills(meter_id):
-        result["last_bill"] = bill_details(store, bills[-1], today)
+    if years := bill_years(store, meter_id, today):
+        # the last finished billing year with bills (sum of all its bills)
+        finished = [y for y in years if parse_date(y["end"]) < today]
+        result["last_bill"] = (finished or years)[-1]
     return result
 
 
@@ -150,19 +156,125 @@ def tariff_gaps(store: TrackerStore, meter_id: str, today: date) -> dict[str, An
     return result
 
 
-def bill_details(store: TrackerStore, bill: dict[str, Any], today: date) -> dict[str, Any]:
-    """A bill together with the own calculation of its period."""
+def units_differ(store: TrackerStore, meter_id: str) -> bool:
+    """True if meter and billing unit of a meter differ (gas: m³ / kWh)."""
+    return meter_units_differ(store.meters[meter_id], store.tariffs(meter_id))
+
+
+def bill_details(
+    store: TrackerStore,
+    bill: dict[str, Any],
+    today: date,
+    bills: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """A bill together with the own calculation of its period.
+
+    ``bills``: all bills of the meter (default: the stored ones), used for
+    the suggested kind of the bill.
+    """
     meter_id = bill["meter_id"]
-    _day, month = billing_date_of(store.meters[meter_id])
+    day, month = billing_date_of(store.meters[meter_id])
+    tariffs = store.tariffs(meter_id)
     start = parse_date(bill["start_date"])
     end = parse_date(bill["end_date"])
-    own = billing_forecast(store.model(meter_id), store.tariffs(meter_id), (start, end), today, month)
+    year_start, year_end = billing_period_for(end, day, month)
+    own = billing_forecast(store.model(meter_id), tariffs, (start, end), today, month)
+    suggested = suggest_bill_kind(bill, store.meter_bills(meter_id) if bills is None else bills, tariffs)
     return {
         "bill": bill,
         "label": period_label(start, end),
+        # billing year the bill belongs to (by its end date)
+        "year_label": period_label(year_start, year_end),
+        "year_start": year_start.isoformat(),
+        "year_end": year_end.isoformat(),
+        "kind": bill.get("kind") or suggested,
+        "kind_suggested": suggested,
         "result": bill_result(bill),
         "own": own,
-        "comparison": compare_bill(bill, own),
+        "comparison": compare_bill(bill, own, tariffs, units_differ(store, meter_id)),
+    }
+
+
+def bill_years(
+    store: TrackerStore,
+    meter_id: str,
+    today: date,
+    bills: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Bills of a meter grouped by billing year (end date in the year).
+
+    Per year: the bills, their sums (like the cost history), the comparison
+    of the sums with the own calculation from the first start to the last
+    end, and the combined plausibility.  If single bills of a year deviate
+    but all bills together fit the own readings (e.g. change of supplier with
+    an estimated end reading), the single warnings are replaced by a neutral
+    hint ``plausibility.combined``.
+    """
+    if bills is None:
+        bills = store.meter_bills(meter_id)
+    bills = sorted(bills, key=lambda b: (b["end_date"], b["start_date"]))
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for bill in bills:
+        details = bill_details(store, bill, today, bills)
+        groups.setdefault((details["year_start"], details["year_end"]), []).append(details)
+    return [
+        _bill_year(store, meter_id, start, end, items, today)
+        for (start, end), items in sorted(groups.items())
+    ]
+
+
+def _bill_year(
+    store: TrackerStore,
+    meter_id: str,
+    year_start: str,
+    year_end: str,
+    items: list[dict[str, Any]],
+    today: date,
+) -> dict[str, Any]:
+    _day, month = billing_date_of(store.meters[meter_id])
+    tariffs = store.tariffs(meter_id)
+    bills = [d["bill"] for d in items]
+    start = min(parse_date(b["start_date"]) for b in bills)
+    end = max(parse_date(b["end_date"]) for b in bills)
+    own = billing_forecast(store.model(meter_id), tariffs, (start, end), today, month)
+    checks = [d["comparison"]["plausibility"] for d in items]
+    values = [c["bill"] for c in checks]
+    combined = None
+    if len(items) > 1 and not any(c["reason"] == "unit_mismatch" for c in checks):
+        combined = combined_plausibility(values, own)
+    if combined and combined["plausible"]:
+        for details, check in zip(items, checks, strict=True):
+            if check["warning"]:
+                check["warning"] = False
+                check["combined"] = {
+                    **combined,
+                    "with": [d["bill"]["id"] for d in items if d is not details],
+                }
+    summary = bills_summary(bills)
+    total = {
+        "consumption": sum(values) if values and all(v is not None for v in values) else None,
+        "consumption_unit": "meter",
+        "total_cost": None if summary["cost_incomplete"] else summary["total_cost"],
+        "advances_paid": None if summary["advances_incomplete"] else summary["advances_paid"],
+        "balance": None if summary["result_incomplete"] else summary["result"],
+    }
+    comparison = compare_bill(total, own, tariffs, units_differ(store, meter_id))
+    if total["balance"] is None:
+        comparison["balance"] = None
+    comparison["plausibility"] = combined
+    first = parse_date(year_start)
+    last = parse_date(year_end)
+    return {
+        "start": year_start,
+        "end": year_end,
+        "label": period_label(first, last),
+        "bills_start": start.isoformat(),
+        "bills_end": end.isoformat(),
+        "bills": items,
+        "summary": summary,
+        "result": summary["result"],
+        "own": own,
+        "comparison": comparison,
     }
 
 
@@ -177,15 +289,13 @@ def meter_billing(
     current = period_index(periods, today)
     if index is None or not 0 <= index < len(periods):
         index = current
-    bills = store.meter_bills(meter_id)
+    years = {(y["start"], y["end"]): y for y in bill_years(store, meter_id, today)}
 
-    def bill_for(period: tuple[date, date]) -> dict[str, Any] | None:
-        start, end = period
-        matching = [b for b in bills if start <= parse_date(b["end_date"]) <= end]
-        return matching[-1] if matching else None
+    def year_for(period: tuple[date, date]) -> dict[str, Any] | None:
+        return years.get((period[0].isoformat(), period[1].isoformat()))
 
     selected = periods[index]
-    bill = bill_for(selected)
+    year = year_for(selected)
     return {
         "meter_id": meter_id,
         "periods": [
@@ -194,17 +304,41 @@ def meter_billing(
                 "start": s.isoformat(),
                 "end": e.isoformat(),
                 "label": period_label(s, e),
-                "bill_id": (b["id"] if (b := bill_for((s, e))) else None),
+                "bill_id": (y["bills"][-1]["bill"]["id"] if (y := year_for((s, e))) else None),
+                "bill_count": len(y["bills"]) if y else 0,
             }
             for i, (s, e) in enumerate(periods)
         ],
         "current_index": current,
         "selected_index": index,
         "selected": billing_forecast(store.model(meter_id), store.tariffs(meter_id), selected, today, month),
-        "bill": bill_details(store, bill, today) if bill else None,
-        "bills": [bill_details(store, b, today) for b in reversed(bills)],
+        # all bills of the selected billing year with their sums
+        "year": year,
+        # last bill of the selected year (compatibility)
+        "bill": year["bills"][-1] if year else None,
+        "bills": [d for y in reversed(list(years.values())) for d in reversed(y["bills"])],
         "tariff_gaps": tariff_gaps(store, meter_id, today),
     }
+
+
+def check_bill(store: TrackerStore, data: dict[str, Any], today: date) -> dict[str, Any]:
+    """Plausibility of a bill that is not saved yet (form), together with the other bills."""
+    meter_id = data["meter_id"]
+    if meter_id not in store.meters:
+        raise TrackerError("not_found", f"Meter {meter_id} not found")
+    bill_id = data.get("bill_id") or "__check__"
+    bill = {**store.bills.get(bill_id, {}), **data, "id": bill_id}
+    bill.pop("bill_id", None)
+    bills = [b for b in store.meter_bills(meter_id) if b["id"] != bill_id] + [bill]
+    for year in bill_years(store, meter_id, today, bills):
+        for details in year["bills"]:
+            if details["bill"]["id"] == bill_id:
+                return {
+                    "plausibility": details["comparison"]["plausibility"],
+                    "kind_suggested": details["kind_suggested"],
+                    "year_label": details["year_label"],
+                }
+    raise TrackerError("not_found", "Bill not found")  # pragma: no cover
 
 
 def overview(store: TrackerStore, today: date) -> list[dict[str, Any]]:
@@ -290,6 +424,7 @@ def cost_history(
             str(meter.get("unit") or ""),
             month,
             mode,
+            units_differ(store, mid),
         )
         meters.append(
             {
