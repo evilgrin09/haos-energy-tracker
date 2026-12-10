@@ -15,6 +15,13 @@ import voluptuous as vol
 from . import analysis, importer
 from .calc import BILL_KINDS, FORECAST_METHODS, GRANULARITIES
 from .const import DOMAIN, METER_TYPES, PROFILES
+from .permissions import (
+    async_user_names,
+    can_record_readings,
+    entry_options,
+    reading_permission,
+    require_reading_permission,
+)
 from .photo import PHOTO_ID_RE, async_archive_photo, async_discard_photo
 from .store import TrackerError, TrackerStore
 
@@ -167,6 +174,27 @@ def ws_data(hass: HomeAssistant, store: TrackerStore, msg: dict[str, Any]) -> di
     }
 
 
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/permissions"})
+@websocket_api.async_response
+async def ws_permissions(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Rights of the current user for the panel, and names of the users who recorded readings."""
+    user = connection.user
+    store: TrackerStore | None = hass.data.get(DOMAIN)
+    creators = {r["created_by"] for r in store.readings.values() if r.get("created_by")} if store else set()
+    connection.send_result(
+        msg["id"],
+        {
+            "user_id": user.id,
+            "is_admin": user.is_admin,
+            "can_record_readings": can_record_readings(hass, user),
+            "reading_permission": reading_permission(entry_options(hass)),
+            "users": await async_user_names(hass, creators),
+        },
+    )
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/overview"})
 @callback
 @_handler
@@ -218,23 +246,32 @@ def ws_meter_delete(hass: HomeAssistant, store: TrackerStore, msg: dict[str, Any
         **READING_SCHEMA,
     }
 )
-@websocket_api.require_admin
+@require_reading_permission
 @websocket_api.async_response
 async def ws_reading_save(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Create or update a reading, optionally archiving its photo."""
+    """Create or update a reading, optionally archiving its photo.
+
+    Users without admin rights (if allowed to record readings) may only add
+    new readings, not change existing ones.
+    """
     data = _dates_to_str(msg)
     reading_id = data.pop("reading_id", None)
     force = data.pop("force", False)
     photo_id = data.pop("photo_id", None)
+    if reading_id and not connection.user.is_admin:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_UNAUTHORIZED, "Only administrators can change existing readings"
+        )
+        return
     try:
         store = _store(hass)
         if not reading_id:
             for key in ("meter_id", "date", "value"):
                 if key not in data:
                     raise TrackerError("invalid_format", f"Missing field {key}")
-        reading = store.save_reading(data, reading_id, force)
+        reading = store.save_reading(data, reading_id, force, created_by=connection.user.id)
         if photo_id:
             await async_archive_photo(hass, store, photo_id, reading)
     except TrackerError as err:
@@ -264,7 +301,7 @@ async def ws_reading_save(
         ),
     }
 )
-@websocket_api.require_admin
+@require_reading_permission
 @websocket_api.async_response
 async def ws_reading_save_batch(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -286,9 +323,15 @@ async def ws_reading_save_batch(
         }
         replace_id = item.get("replace_reading_id")
         try:
+            if replace_id and not connection.user.is_admin:
+                # only admins may replace an existing reading
+                raise TrackerError(
+                    "already_exists",
+                    "There is already a reading for this day; only administrators can replace it",
+                )
             if replace_id and store.readings.get(replace_id, {}).get("meter_id") != item["meter_id"]:
                 raise TrackerError("not_found", f"Reading {replace_id} not found")
-            reading = store.save_reading(data, replace_id, item["force"])
+            reading = store.save_reading(data, replace_id, item["force"], created_by=connection.user.id)
             photo = None
             if item.get("photo_id"):
                 photo = await async_archive_photo(hass, store, item["photo_id"], reading)
@@ -319,7 +362,7 @@ async def ws_reading_save_batch(
         vol.Required("photo_id"): vol.All(cv.string, vol.Match(PHOTO_ID_RE)),
     }
 )
-@websocket_api.require_admin
+@require_reading_permission
 @websocket_api.async_response
 async def ws_photo_discard(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -638,6 +681,7 @@ def async_register(hass: HomeAssistant) -> None:
     """Register all websocket commands."""
     for command in (
         ws_data,
+        ws_permissions,
         ws_overview,
         ws_meter_save,
         ws_meter_delete,

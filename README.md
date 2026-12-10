@@ -202,22 +202,28 @@ Das Textfeld an derselben Stelle nimmt dieselben Formate an und läuft durch die
 In der Übersicht und unter „Zählerstände“ gibt es den Knopf **Fotos hinzufügen**. Auf dem Handy kannst du damit die Kamera öffnen **oder** Fotos aus der Mediathek wählen, auch mehrere auf einmal. Am PC öffnet sich die Dateiauswahl.
 
 1. Zähler so fotografieren, dass **Zählerstand und Zählernummer** lesbar sind.
-2. Die Fotos werden nacheinander ausgewertet; der Fortschritt steht oben („Foto 3 von 5 wird ausgewertet“). Pro Foto:
+2. **Auswahl prüfen:** Nach dem Auswählen erscheint zuerst „Ausgewählte Fotos (n)“. Ausgewertet wird noch nichts.
+   - Die Fotos stehen als Vorschaubilder im Raster (auf dem Handy drei pro Reihe), darunter das Aufnahmedatum. Ein `*` bedeutet: Das Datum stammt aus dem Dateidatum, nicht aus EXIF. Sortiert ist nach Aufnahmedatum, ältestes zuerst.
+   - **✕** entfernt ein Foto. Ein Tipp auf ein Vorschaubild zeigt es groß, mit Zoom.
+   - **„+ Weitere Fotos“** hängt weitere Fotos an. Dieselbe Datei (Name, Größe, Änderungszeit) wird nicht doppelt aufgenommen.
+   - **„Jetzt auswerten (n)“** startet die Erkennung. **Abbrechen** verwirft die Auswahl, ab einem Foto mit Rückfrage.
+   - Für Vorschau und Erkennung wird jedes Foto nur einmal eingelesen und verkleinert; die Originaldatei bleibt nicht im Speicher.
+3. Die Fotos werden nacheinander ausgewertet; der Fortschritt steht oben („Foto 3 von 5 wird ausgewertet“). Pro Foto:
    - Das **Datum** kommt aus dem Aufnahmedatum (EXIF), sonst aus dem Dateidatum, sonst ist es heute. Es wird vor dem Verkleinern gelesen, weil das Verkleinern die EXIF-Daten entfernt.
    - Das Foto wird verkleinert (längste Seite 1600 Pixel, JPEG) und einzeln an die KI geschickt (AI Task, eine Anfrage pro Foto). Sie liest **Zählernummer und Stand**.
    - Der **Zähler** wird über die Zählernummer zugeordnet. Leerzeichen, Bindestriche und Groß-/Kleinschreibung spielen keine Rolle. Ist nur ein Teil der Nummer zu sehen oder ein Zeichen falsch gelesen, erscheint „bitte prüfen“. Wurde keine oder keine passende Nummer erkannt, wählst du den Zähler im Prüfschritt.
    - Ein Fehler bei einem Foto bricht die anderen nicht ab. Auch wenn die KI nichts erkennt, bleibt das Foto erhalten und kann von Hand ausgefüllt werden.
-3. Danach prüfst du **jedes Foto einzeln** („Foto 2 von 3 · Zählername“):
+4. Danach prüfst du **jedes Foto einzeln** („Foto 2 von 3 · Zählername“):
    - Das Foto wird **groß und vollständig** angezeigt (nicht beschnitten). **Zoomen** direkt im Bild: am Handy mit zwei Fingern oder Doppeltipp, am PC mit dem Mausrad oder per Klick; im gezoomten Bild verschiebst du durch Ziehen. Die Knöpfe unten rechts vergrößern, verkleinern oder zeigen wieder das **ganze Foto**. Die Felder bleiben dabei sichtbar.
    - Darunter stehen die erkannten Werte, alle änderbar: **Zählerstand** (großes Feld mit Einheit, Komma als Dezimaltrennzeichen), **Zähler**, **Datum** und **Zählerwechsel**. Die erkannte Zählernummer wird angezeigt.
    - Hinweise direkt im Schritt: Stand **kleiner als die vorherige** oder **größer als die folgende Ablesung**, **ungewöhnlicher Tagesverbrauch** (mehr als das 3-Fache oder weniger als ein Drittel des Durchschnitts), für Zähler und Tag gibt es **schon eine Ablesung** (wählbar: überspringen oder ersetzen), **zwei Fotos** ergeben denselben Zähler am selben Tag. Bei einem Zählerwechsel entfällt der Vergleich mit dem alten Zähler.
    - **Bestätigen** (oder Enter) übernimmt die Werte und zeigt das nächste Foto, **Überspringen** lässt das Foto weg, **Zurück** zeigt das vorherige Foto.
-4. Am Ende zeigt die **Zusammenfassung** alle Fotos mit Zähler, Datum, Stand und Status; übersprungene sind ausgegraut. Ein Tipp auf eine Zeile öffnet das Foto noch einmal, danach geht es zurück zur Zusammenfassung.
-5. Erst **„Alle speichern“** speichert die bestätigten Ablesungen mit ihrem Foto im Fotoarchiv. Vorher wird nichts gespeichert.
+5. Am Ende zeigt die **Zusammenfassung** alle Fotos mit Zähler, Datum, Stand und Status; übersprungene sind ausgegraut. Ein Tipp auf eine Zeile öffnet das Foto noch einmal, danach geht es zurück zur Zusammenfassung.
+6. Erst **„Alle speichern“** speichert die bestätigten Ablesungen mit ihrem Foto im Fotoarchiv. Vorher wird nichts gespeichert.
    - Hast du einen Wert trotz Hinweis „kleiner/größer als …“ bestätigt, wird er trotzdem gespeichert.
    - Kann eine Ablesung nicht gespeichert werden, steht der Grund in der Zusammenfassung; die übrigen sind gespeichert.
    - **Abbrechen** ist jederzeit möglich (X oben rechts); sind schon Werte bestätigt, kommt vorher eine Rückfrage. Fotos von übersprungenen Schritten und abgebrochenen Vorgängen werden wieder gelöscht.
-6. Fotos, die der Browser nicht lesen kann (z. B. **HEIC** in Chrome/Firefox), erscheinen als Schritt mit einem Hinweis statt des Fotos. Abhilfe: in den iPhone-Kameraeinstellungen „Formate → Maximale Kompatibilität“ wählen oder das Foto als JPEG teilen.
+7. Fotos, die der Browser nicht lesen kann (z. B. **HEIC** in Chrome/Firefox), erscheinen in der Auswahl als „Nicht lesbar“ und danach als Schritt mit einem Hinweis statt des Fotos. Abhilfe: in den iPhone-Kameraeinstellungen „Formate → Maximale Kompatibilität“ wählen oder das Foto als JPEG teilen.
 
 **Voraussetzungen**
 
@@ -331,7 +337,20 @@ So funktioniert es:
 
 ### Rechte
 
-Lesen und Auswerten kann jeder angemeldete Benutzer. Zähler, Zählerstände und Verträge ändern sowie Fotos hochladen können nur Administratoren.
+Lesen und Auswerten kann jeder angemeldete Benutzer. In den Optionen der Integration legst du fest: **„Wer darf Zählerstände erfassen?“**
+
+- **Nur Administratoren** (Standard)
+- **Alle angemeldeten Benutzer**
+- **Ausgewählte Benutzer** (Mehrfachauswahl; Administratoren dürfen immer)
+
+Freigegeben wird damit nur das **Erfassen neuer Ablesungen**: von Hand, per Foto (Upload und Erkennung) und mehrere auf einmal nach der Foto-Prüfung.
+
+- Bestehende Ablesungen ändern, ersetzen oder löschen, Import, Zähler, Verträge, Preis- und Abschlagsänderungen, Abrechnungen und Einstellungen bleiben Administratoren vorbehalten.
+- Gibt es für den Tag schon eine Ablesung, wird ein Foto-Wert eines Nicht-Admins übersprungen.
+- Geprüft wird auf dem Server bei jedem Befehl, nicht nur im Panel. Das Panel blendet für Nicht-Admins die übrigen Knöpfe aus und zeigt einen kurzen Hinweis.
+- Bei jeder neuen Ablesung wird gespeichert, wer sie erfasst hat. Die Liste der Zählerstände zeigt „erfasst von <Name>“.
+
+Die Aktion `energy_tracker.add_reading` (Automationen, Sprachassistent) ist davon nicht betroffen.
 
 ### Zählerstand per Automation oder Sprachassistent
 

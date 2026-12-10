@@ -3,6 +3,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  addToSelection,
+  canEvaluate,
+  createSelection,
+  fileKey,
+  isSelected,
+  needsSelectionCancelConfirmation,
+  removeFromSelection,
+  sortSelection,
   REVIEW_SUMMARY,
   checkPhotoRows,
   confirmStep,
@@ -262,4 +270,52 @@ test("validateStep lists missing and invalid fields", () => {
   assert.deepEqual(validateStep({ meter_id: "", date: "", value: undefined }, today), ["meter", "date", "value"]);
   assert.deepEqual(validateStep({ meter_id: "m1", date: "2026-12-04", value: NaN }, today), ["date_future", "value"]);
   assert.deepEqual(validateStep({ meter_id: "m1", date: "2026-12-01", value: -1 }, today), ["value"]);
+});
+
+test("fileKey: name, size and lastModified", () => {
+  assert.equal(fileKey({ name: "a.jpg", size: 10, lastModified: 5 }), "a.jpg|10|5");
+  assert.notEqual(fileKey({ name: "a.jpg", size: 10, lastModified: 5 }), fileKey({ name: "a.jpg", size: 11, lastModified: 5 }));
+});
+
+test("selection: add sorts by capture date and drops duplicates", () => {
+  const a = { key: "a", name: "a.jpg", date: "2026-03-02", lastModified: 2 };
+  const b = { key: "b", name: "b.jpg", date: "2026-03-01", lastModified: 9 };
+  const c = { key: "c", name: "c.jpg", date: "2026-03-01", lastModified: 1 };
+  let selection = createSelection();
+  assert.equal(canEvaluate(selection), false);
+  assert.equal(needsSelectionCancelConfirmation(selection), false);
+  let result = addToSelection(selection, [a, b]);
+  assert.deepEqual(result.selection.items.map((i) => i.key), ["b", "a"]);
+  assert.deepEqual(result.added.map((i) => i.key), ["a", "b"]);
+  assert.equal(selection.items.length, 0, "argument unchanged");
+  selection = result.selection;
+  // the same file again (also twice in one pick) is added only once
+  result = addToSelection(selection, [{ ...a }, c, { ...c }]);
+  assert.deepEqual(result.selection.items.map((i) => i.key), ["c", "b", "a"]);
+  assert.deepEqual(result.added.map((i) => i.key), ["c"]);
+  assert.equal(result.duplicates.length, 2);
+  selection = result.selection;
+  assert.equal(isSelected(selection, "c"), true);
+  assert.equal(canEvaluate(selection), true);
+  assert.equal(needsSelectionCancelConfirmation(selection), true);
+});
+
+test("selection: remove", () => {
+  const selection = addToSelection(createSelection(), [
+    { key: "a", date: "2026-01-02" },
+    { key: "b", date: "2026-01-01" },
+  ]).selection;
+  const { selection: next, removed } = removeFromSelection(selection, "b");
+  assert.equal(removed.key, "b");
+  assert.deepEqual(next.items.map((i) => i.key), ["a"]);
+  assert.equal(selection.items.length, 2, "argument unchanged");
+  const none = removeFromSelection(next, "x");
+  assert.equal(none.removed, null);
+  const empty = removeFromSelection(next, "a").selection;
+  assert.equal(canEvaluate(empty), false);
+});
+
+test("sortSelection: missing dates first, then name", () => {
+  const items = sortSelection([{ key: "b", name: "b", date: "2026-01-01" }, { key: "a", name: "a", date: "2026-01-01" }, { key: "x", name: "x" }]);
+  assert.deepEqual(items.map((i) => i.key), ["x", "a", "b"]);
 });

@@ -15,12 +15,16 @@
           "reminder_days": "Days without reading until reminder",
           "reminder_repeat_days": "Repeat reminder every X days",
           "reminder_time": "Time of the daily check",
-          "notify_target": "Push notification to (optional)"
+          "notify_target": "Push notification to (optional)",
+          "reading_permission": "Who may record meter readings?",
+          "reading_users": "Selected users"
         },
         "data_description": {
           "ai_task_entity": "Used to read meter number and reading from a photo. Empty = preferred AI Task entity of Home Assistant.",
           "reminder_enabled": "Shows a notification for every meter whose last reading is older than the set number of days.",
-          "notify_target": "For example the Home Assistant app on your phone. The message opens the Energy Tracker panel."
+          "notify_target": "For example the Home Assistant app on your phone. The message opens the Energy Tracker panel.",
+          "reading_permission": "Only new readings (manually or by photo). Editing, deleting, meters, contracts and bills stay reserved for administrators. Administrators always may.",
+          "reading_users": "Only used with “Selected users”."
         }
       }
     }
@@ -37,12 +41,16 @@
           "reminder_days": "Days without reading until reminder",
           "reminder_repeat_days": "Repeat reminder every X days",
           "reminder_time": "Time of the daily check",
-          "notify_target": "Push notification to (optional)"
+          "notify_target": "Push notification to (optional)",
+          "reading_permission": "Who may record meter readings?",
+          "reading_users": "Selected users"
         },
         "data_description": {
           "ai_task_entity": "Used to read meter number and reading from a photo. Empty = preferred AI Task entity of Home Assistant.",
           "reminder_enabled": "Shows a notification for every meter whose last reading is older than the set number of days.",
-          "notify_target": "For example the Home Assistant app on your phone. The message opens the Energy Tracker panel."
+          "notify_target": "For example the Home Assistant app on your phone. The message opens the Energy Tracker panel.",
+          "reading_permission": "Only new readings (manually or by photo). Editing, deleting, meters, contracts and bills stay reserved for administrators. Administrators always may.",
+          "reading_users": "Only used with “Selected users”."
         }
       }
     }
@@ -119,6 +127,15 @@
           "name": "Note",
           "description": "Optional note."
         }
+      }
+    }
+  },
+  "selector": {
+    "reading_permission": {
+      "options": {
+        "admins": "Administrators only",
+        "all": "All signed-in users",
+        "selected": "Selected users"
       }
     }
   }

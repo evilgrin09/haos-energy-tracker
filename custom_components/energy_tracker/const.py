@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "energy_tracker"
 NAME = "Energy Tracker"
-VERSION = "0.7.3"
+VERSION = "0.7.4"
 
 STORAGE_KEY = f"{DOMAIN}.data"
 STORAGE_VERSION = 4
@@ -22,6 +22,13 @@ CONF_REMINDER_DAYS = "reminder_days"
 CONF_REMINDER_REPEAT = "reminder_repeat_days"
 CONF_REMINDER_TIME = "reminder_time"
 CONF_NOTIFY_TARGET = "notify_target"
+# who may record readings: admins | all | selected (+ list of user ids)
+CONF_READING_PERMISSION = "reading_permission"
+CONF_READING_USERS = "reading_users"
+READING_PERMISSION_ADMINS = "admins"
+READING_PERMISSION_ALL = "all"
+READING_PERMISSION_SELECTED = "selected"
+READING_PERMISSIONS = [READING_PERMISSION_ADMINS, READING_PERMISSION_ALL, READING_PERMISSION_SELECTED]
 DEFAULT_REMINDER_DAYS = 8
 DEFAULT_REMINDER_REPEAT = 3
 DEFAULT_REMINDER_TIME = "18:00:00"

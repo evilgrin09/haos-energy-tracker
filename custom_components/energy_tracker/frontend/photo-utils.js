@@ -275,3 +275,61 @@ export const validateStep = ({ meter_id, date, value }, today) => {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) errors.push("value");
   return errors;
 };
+
+/*
+ * Selection of photos before the recognition starts.
+ *
+ * selection = { items: [{ key, name, date, lastModified, ... }] }, always
+ * sorted by capture date (oldest first).  The same file (name, size,
+ * lastModified) is only added once.  Functions return a new object.
+ */
+
+/** Identity of a file for the duplicate check. */
+export const fileKey = (file) => `${file?.name ?? ""}|${file?.size ?? ""}|${file?.lastModified ?? ""}`;
+
+export const createSelection = () => ({ items: [] });
+
+const byCaptureDate = (a, b) =>
+  String(a.date || "").localeCompare(String(b.date || "")) ||
+  (a.lastModified || 0) - (b.lastModified || 0) ||
+  String(a.name || "").localeCompare(String(b.name || ""));
+
+/** Sorted copy of the items: capture date, then file time, then name. */
+export const sortSelection = (items) => [...(items || [])].sort(byCaptureDate);
+
+/** True if a file with this key is already selected. */
+export const isSelected = (selection, key) => (selection?.items || []).some((item) => item.key === key);
+
+/**
+ * Add items (each with a `key`); duplicates of selected items or within the
+ * new items are dropped.  Returns { selection, added, duplicates }.
+ */
+export const addToSelection = (selection, newItems) => {
+  const items = [...(selection?.items || [])];
+  const keys = new Set(items.map((item) => item.key));
+  const added = [];
+  const duplicates = [];
+  for (const item of newItems || []) {
+    if (keys.has(item.key)) {
+      duplicates.push(item);
+      continue;
+    }
+    keys.add(item.key);
+    items.push(item);
+    added.push(item);
+  }
+  return { selection: { ...selection, items: sortSelection(items) }, added, duplicates };
+};
+
+/** Remove the item with this key; returns { selection, removed } (removed: the item or null). */
+export const removeFromSelection = (selection, key) => {
+  const items = selection?.items || [];
+  const removed = items.find((item) => item.key === key) || null;
+  return { selection: { ...selection, items: items.filter((item) => item.key !== key) }, removed };
+};
+
+/** The recognition can start with at least one photo. */
+export const canEvaluate = (selection) => (selection?.items || []).length > 0;
+
+/** Cancelling asks first as soon as one photo is selected. */
+export const needsSelectionCancelConfirmation = (selection) => (selection?.items || []).length >= 1;

@@ -214,6 +214,8 @@ async def test_config_flow(hass: HomeAssistant) -> None:
         "reminder_days": 8,
         "reminder_repeat_days": 3,
         "reminder_time": "18:00:00",
+        # only admins record readings (previous behaviour)
+        "reading_permission": "admins",
     }
 
 

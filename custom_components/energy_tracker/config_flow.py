@@ -18,6 +18,8 @@ from .const import (
     CONF_AI_TASK_ENTITY,
     CONF_NOTIFY_TARGET,
     CONF_PANEL_TITLE,
+    CONF_READING_PERMISSION,
+    CONF_READING_USERS,
     CONF_REMINDER_DAYS,
     CONF_REMINDER_ENABLED,
     CONF_REMINDER_REPEAT,
@@ -28,11 +30,16 @@ from .const import (
     DEFAULT_REMINDER_TIME,
     DOMAIN,
     NAME,
+    READING_PERMISSION_ADMINS,
+    READING_PERMISSIONS,
 )
+from .permissions import async_selectable_users
 from .reminder import notify_targets
 
 
-def _schema(defaults: dict[str, Any], hass: HomeAssistant | None = None) -> vol.Schema:
+def _schema(
+    defaults: dict[str, Any], hass: HomeAssistant | None = None, users: list[dict[str, str]] | None = None
+) -> vol.Schema:
     fields: dict[Any, Any] = {
         vol.Required(CONF_SHOW_PANEL, default=defaults.get(CONF_SHOW_PANEL, True)): bool,
         vol.Required(CONF_PANEL_TITLE, default=defaults.get(CONF_PANEL_TITLE, NAME)): str,
@@ -68,6 +75,29 @@ def _schema(defaults: dict[str, Any], hass: HomeAssistant | None = None) -> vol.
                 selector.SelectSelectorConfig(options=targets, mode=selector.SelectSelectorMode.DROPDOWN)
             )
         )
+    # who may record readings (admins always may)
+    fields[
+        vol.Required(
+            CONF_READING_PERMISSION,
+            default=defaults.get(CONF_READING_PERMISSION, READING_PERMISSION_ADMINS),
+        )
+    ] = selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=READING_PERMISSIONS,
+            mode=selector.SelectSelectorMode.LIST,
+            translation_key=CONF_READING_PERMISSION,
+        )
+    )
+    user_options = list(users or [])
+    selected = list(defaults.get(CONF_READING_USERS) or [])
+    known = {u["value"] for u in user_options}
+    user_options += [{"value": user_id, "label": user_id} for user_id in selected if user_id not in known]
+    if user_options:
+        fields[vol.Optional(CONF_READING_USERS, default=selected)] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=user_options, multiple=True, mode=selector.SelectSelectorMode.DROPDOWN
+            )
+        )
     return vol.Schema(fields)
 
 
@@ -89,7 +119,8 @@ class EnergyTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the initial step."""
         if user_input is not None:
             return self.async_create_entry(title=NAME, data={}, options=_clean(user_input))
-        return self.async_show_form(step_id="user", data_schema=_schema({}, self.hass))
+        users = await async_selectable_users(self.hass)
+        return self.async_show_form(step_id="user", data_schema=_schema({}, self.hass, users))
 
     @staticmethod
     @callback
@@ -105,6 +136,7 @@ class EnergyTrackerOptionsFlow(OptionsFlow):
         """Manage the options."""
         if user_input is not None:
             return self.async_create_entry(data=_clean(user_input))
+        users = await async_selectable_users(self.hass)
         return self.async_show_form(
-            step_id="init", data_schema=_schema(dict(self.config_entry.options), self.hass)
+            step_id="init", data_schema=_schema(dict(self.config_entry.options), self.hass, users)
         )

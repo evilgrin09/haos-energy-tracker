@@ -339,8 +339,13 @@ class TrackerStore:
         data: dict[str, Any],
         reading_id: str | None = None,
         force: bool = False,
+        created_by: str | None = None,
     ) -> dict[str, Any]:
-        """Create or update a reading."""
+        """Create or update a reading.
+
+        ``created_by``: id of the Home Assistant user who records a new reading
+        (optional, kept when the reading is changed later).
+        """
         existing = self.readings.get(reading_id) if reading_id else None
         if reading_id and existing is None:
             raise TrackerError("not_found", f"Reading {reading_id} not found")
@@ -372,6 +377,8 @@ class TrackerStore:
                 "source": merged.get("source") or SOURCE_MANUAL,
             }
         )
+        if existing is None and created_by:
+            reading["created_by"] = created_by
         self.readings[reading["id"]] = reading
         self._changed()
         return reading

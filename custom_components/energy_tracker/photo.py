@@ -28,6 +28,7 @@ from homeassistant.util import slugify
 import voluptuous as vol
 
 from .const import CONF_AI_TASK_ENTITY, DOMAIN
+from .permissions import MESSAGE_NOT_ALLOWED, can_record_readings
 from .store import TrackerError, TrackerStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -360,8 +361,8 @@ class RecognizeView(HomeAssistantView):
         store: TrackerStore | None = hass.data.get(DOMAIN)
         if store is None:
             return self._error("not_loaded", "Energy Tracker is not set up", HTTPStatus.NOT_FOUND)
-        if not request[KEY_HASS_USER].is_admin:
-            return self._error("unauthorized", "Admin access required", HTTPStatus.FORBIDDEN)
+        if not can_record_readings(hass, request[KEY_HASS_USER]):
+            return self._error("unauthorized", MESSAGE_NOT_ALLOWED, HTTPStatus.FORBIDDEN)
         content_type = request.content_type or ""
         if not content_type.startswith("image/"):
             return self._error("invalid_image", "Request body must be an image")

@@ -1,7 +1,7 @@
 # Energy Tracker (Home Assistant) – Projektstand
 
 Custom Integration `energy_tracker` (HACS) mit eigenem Sidebar-Panel: Zählerstände erfassen,
-Verbrauch/Kosten auswerten, Abrechnung prognostizieren. Aktuelle Version: **0.7.3**,
+Verbrauch/Kosten auswerten, Abrechnung prognostizieren. Aktuelle Version: **0.7.4**,
 Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
 
 ## 1. Architektur (`custom_components/energy_tracker/`)
@@ -20,9 +20,12 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
 - `reminder.py` – Ablese-Erinnerung (reine Entscheidungslogik + `ReminderManager`).
 - `photo.py` – Foto-Upload-View `/api/energy_tracker/recognize`, AI-Task-Erkennung,
   Zählernummer-Abgleich, Fotoarchiv im Media-Ordner.
+- `permissions.py` – `can_record_readings(hass, user, options)`, Decorator
+  `require_reading_permission`, Benutzerliste/-namen für Options-Flow und Panel.
 - `devices.py` – Gerätesuche: `async_get_device_by_identifier` mit Fallback `async_get_device`.
 - `websocket.py` – alle `energy_tracker/*`-Befehle; schreibende Befehle mit `require_admin`;
-  `bill/check` prüft eine Abrechnung im Formular vor dem Speichern.
+  `bill/check` prüft eine Abrechnung im Formular vor dem Speichern; `permissions` liefert
+  dem Panel is_admin/can_record_readings und Namen der Erfasser.
 - `sensor.py` – Sensoren pro Zähler (Zählerstand ohne state_class!, Verbrauch, Prognose,
   Abrechnung, Letzte Abrechnung). `binary_sensor.py` – „Ablesung fällig“ pro Zähler.
 - `config_flow.py` – Panel-Optionen, AI-Task-Entität, Erinnerungsoptionen (Options-Flow).
@@ -31,7 +34,8 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
   Gas-Faktor (`factorFromGasValues`, `gasValueIssues`), `suggestConsumption`,
   `contractForPeriod`, `providerSuggestions`.
 - `frontend/photo-utils.js` – reine Funktionen EXIF-Datum, Fotodatum, Plausibilität Foto-Zeilen,
-  Zustand des Prüfablaufs (Schritte bestätigt/übersprungen/gespeichert, Zusammenfassung).
+  Zustand des Prüfablaufs (Schritte bestätigt/übersprungen/gespeichert, Zusammenfassung),
+  Foto-Auswahl vor der Erkennung (`fileKey`, `addToSelection`, `removeFromSelection`, `sortSelection`).
 - Panel importiert die Module mit `?v=<manifest-version>` (Cache); Test prüft die Version.
 
 ## 2. Datenmodell (Store `energy_tracker.data`, **STORAGE_VERSION = 4**)
@@ -40,7 +44,8 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
   profile, annual_estimate, billing_day/billing_month (Stichtag, Std. 30.09.),
   forecast_method (`last_year` | `average`).
 - **readings**: id, meter_id, date (Stand am Ende des Tages), value, reset (Zählerwechsel), note,
-  source (`manual` | `bill`), photo (media-source-ID, falls per Foto erfasst).
+  source (`manual` | `bill`), photo (media-source-ID, falls per Foto erfasst),
+  created_by (User-ID des Erfassers, optional ohne Formatänderung, ab 0.7.4).
   Hinweis: per Foto erfasste Stände haben derzeit `source = manual` + Feld `photo`.
 - **contracts**: Startpreise unit_price (€/Abrechnungseinheit), base_price (€/Monat),
   conversion_factor (+ optional calorific_value, z_number), advance_payment, payments_per_year (11|12),
@@ -104,6 +109,13 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
   Wiederholung erst nach Intervall; Zustand im eigenen Store (kein Doppel-Push nach Neustart).
 - Fotos: EXIF-Datum vor dem Verkleinern lesen; eine Anfrage pro Foto; nie ungefragt speichern;
   Archiv `media/energy_tracker/<träger>/<jahr>/<monat>/<yyyymmdd>-<träger>[-zähler].jpg`.
+- Foto-Upload: erst Auswahl prüfen (Raster, Entfernen, Anhängen ohne Duplikate per Name/Größe/
+  lastModified, sortiert nach Aufnahmedatum), Erkennung erst mit „Jetzt auswerten“. Jede Datei nur
+  einmal verkleinert (1600 px für Erkennung/Zoom, ~240 px Vorschau); Objekt-URLs werden freigegeben.
+- Rechte: Option `reading_permission` admins (Std.) | all | selected (+ `reading_users`); Admins
+  immer, System-Benutzer nie. Freigegeben nur neue Ablesung (`reading/save` ohne reading_id),
+  `reading/save_batch` (ersetzen nur Admins → `already_exists`), `photo/discard`, Foto-Endpunkt.
+  Alles andere `require_admin`; Prüfung immer serverseitig. Service `add_reading` unverändert.
 - Foto-Prüfung: ein Foto pro Schritt (object-fit contain, Zoom), Zusammenfassung, erst dort
   „Alle speichern“. Zoom auf das Zählwerk per KI-Bounding-Box bewusst nicht umgesetzt (unzuverlässig).
 
@@ -151,3 +163,5 @@ Mindestversion HA 2025.11 (hacs.json), getestet mit HA 2026.2.
   mit Summen und Art (Jahres-/Zwischen-/Schlussrechnung); Gas-Faktor aus Brennwert × Zustandszahl.
 - 0.7.3 Kostenvergleich nur bei vollständiger Tarifabdeckung; Versorger an jeder Abrechnung
   (Feld, Vorbelegung aus Vertrag, Anzeige „Versorger · Art“, Erkennung Schlussrechnung, Sensor).
+- 0.7.4 Foto-Auswahl mit Vorschau vor der Erkennung; Zählerstände erfassen auch ohne Admin-Rechte
+  (Option admins/all/selected, Prüfung serverseitig, `permissions`-Befehl, `created_by`).

@@ -23,24 +23,31 @@ import {
   suggestConsumption,
   unitsDiffer,
   usesCent,
-} from "./price-format.js?v=0.7.3";
+} from "./price-format.js?v=0.7.4";
 import {
+  addToSelection,
+  canEvaluate,
   checkPhotoRows,
   confirmStep,
   confirmedIndexes,
   createReview,
+  createSelection,
   exifDate,
+  fileKey,
+  isSelected,
   isSummary,
   markSaved,
   needsCancelConfirmation,
+  needsSelectionCancelConfirmation,
   openStep,
   photoDate,
   previousIndex,
   previousStep,
+  removeFromSelection,
   reviewCounts,
   skipStep,
   validateStep,
-} from "./photo-utils.js?v=0.7.3";
+} from "./photo-utils.js?v=0.7.4";
 
 const DOMAIN = "energy_tracker";
 
@@ -394,13 +401,27 @@ const STRINGS = {
     export_table: "Tabelle als CSV exportieren",
     view_photo: "Foto anzeigen",
     close: "Schließen",
-    read_only: "Nur Administratoren können Zählerstände, Zähler und Verträge ändern.",
+    read_only_record: "Du kannst neue Zählerstände erfassen. Ändern und Löschen sowie Zähler, Verträge und Abrechnungen sind Administratoren vorbehalten.",
+    read_only_no_record: "Du kannst die Daten ansehen, aber keine Zählerstände erfassen. Ein Administrator kann das in den Optionen der Integration freigeben.",
+    recorded_by: "erfasst von {name}",
+    exists_admin_only: "wird übersprungen (ersetzen dürfen nur Administratoren)",
     dashboard_hint: "Energie-Dashboard: Statistik „{name}“",
     stat_consumption: "Verbrauch",
     stat_cost: "Kosten",
     err_unauthorized: "Dafür sind Administratorrechte nötig.",
     photo_button: "Fotos hinzufügen",
     batch_title: "Zählerstände aus Fotos",
+    selection_title: "Ausgewählte Fotos ({n})",
+    selection_more: "+ Weitere Fotos",
+    selection_evaluate: "Jetzt auswerten ({n})",
+    selection_remove: "Foto entfernen",
+    selection_open: "Foto groß anzeigen",
+    selection_back: "Zurück zur Auswahl",
+    selection_sorted: "Sortiert nach Aufnahmedatum, ältestes zuerst. Tippe auf ein Foto, um es groß anzusehen.",
+    selection_empty: "Noch keine Fotos ausgewählt.",
+    selection_cancel_question: "Auswahl verwerfen ({n} Fotos)?",
+    selection_duplicates: "{n} Foto(s) waren schon ausgewählt und wurden nicht noch einmal hinzugefügt.",
+    photo_unreadable: "Nicht lesbar",
     batch_progress: "Foto {done} von {total} wird ausgewertet …",
     review_step: "Foto {n} von {total}",
     review_confirm: "Bestätigen",
@@ -810,13 +831,27 @@ const STRINGS = {
     export_table: "Export table as CSV",
     view_photo: "Show photo",
     close: "Close",
-    read_only: "Only administrators can change readings, meters and contracts.",
+    read_only_record: "You can record new readings. Changing and deleting as well as meters, contracts and bills are reserved for administrators.",
+    read_only_no_record: "You can view the data but not record readings. An administrator can allow this in the options of the integration.",
+    recorded_by: "recorded by {name}",
+    exists_admin_only: "will be skipped (only administrators can replace it)",
     dashboard_hint: "Energy dashboard: statistic “{name}”",
     stat_consumption: "consumption",
     stat_cost: "cost",
     err_unauthorized: "Administrator rights are required for this.",
     photo_button: "Add photos",
     batch_title: "Readings from photos",
+    selection_title: "Selected photos ({n})",
+    selection_more: "+ More photos",
+    selection_evaluate: "Evaluate now ({n})",
+    selection_remove: "Remove photo",
+    selection_open: "Show photo large",
+    selection_back: "Back to the selection",
+    selection_sorted: "Sorted by capture date, oldest first. Tap a photo to view it large.",
+    selection_empty: "No photos selected yet.",
+    selection_cancel_question: "Discard the selection ({n} photos)?",
+    selection_duplicates: "{n} photo(s) were already selected and were not added again.",
+    photo_unreadable: "Not readable",
     batch_progress: "Analysing photo {done} of {total} …",
     review_step: "Photo {n} of {total}",
     review_confirm: "Confirm",
@@ -1326,8 +1361,13 @@ class EnergyTrackerPanel extends HTMLElement {
 
   async _reload() {
     try {
-      const [data, overview] = await Promise.all([this._ws("data"), this._ws("overview")]);
+      const [data, overview, perms] = await Promise.all([
+        this._ws("data"),
+        this._ws("overview"),
+        this._ws("permissions").catch(() => null),
+      ]);
       this._data = data;
+      this._perms = perms;
       this._overview = overview;
       this._loaded = true;
       if (!this._state.anchor) this._state.anchor = data.today;
@@ -1487,7 +1527,7 @@ class EnergyTrackerPanel extends HTMLElement {
     this.shadowRoot.querySelector(".photo-input").addEventListener("change", (ev) => {
       const files = [...(ev.target.files || [])];
       ev.target.value = "";
-      if (files.length) this._startPhotoBatch(files);
+      if (files.length) this._addPhotos(files);
     });
     this.shadowRoot.querySelector(".csv-input").addEventListener("change", async (ev) => {
       const files = [...(ev.target.files || [])];
@@ -1530,8 +1570,10 @@ class EnergyTrackerPanel extends HTMLElement {
       return;
     }
     this._charts = {};
-    const admin = this._hass?.user?.is_admin !== false;
+    const admin = this._isAdmin;
+    const record = this._canRecord;
     content.classList.toggle("readonly", !admin);
+    content.classList.toggle("no-record", !record);
     let html = "";
     if (!this._data.meters.length && this._state.tab !== "meters") {
       html = `<div class="card empty">${esc(this._t("no_meters"))}<br><br>
@@ -1541,7 +1583,8 @@ class EnergyTrackerPanel extends HTMLElement {
     } else {
       html = this[`_render_${this._state.tab}`]();
     }
-    content.innerHTML = (admin ? "" : `<div class="notice">${esc(this._t("read_only"))}</div>`) + html;
+    const notice = admin ? "" : `<div class="notice">${esc(this._t(record ? "read_only_record" : "read_only_no_record"))}</div>`;
+    content.innerHTML = notice + html;
     this._drawCharts();
     if (content.querySelector('form[data-form="bill"]')) this._scheduleBillCheck(0);
   }
@@ -1553,8 +1596,22 @@ class EnergyTrackerPanel extends HTMLElement {
         .join("")}</select></label>`;
   }
 
+  /** Rights of the current user (from energy_tracker/permissions; checked again on the server). */
+  get _isAdmin() {
+    return this._perms ? this._perms.is_admin : this._hass?.user?.is_admin !== false;
+  }
+
+  get _canRecord() {
+    return this._perms ? this._perms.can_record_readings : this._isAdmin;
+  }
+
+  _userName(userId) {
+    if (userId === this._perms?.user_id) return this._hass?.user?.name || this._perms.users?.[userId] || "–";
+    return this._perms?.users?.[userId] || "–";
+  }
+
   _photoButton() {
-    return `<button class="primary with-icon admin-only" data-action="photo"><ha-icon icon="mdi:image-plus"></ha-icon>${esc(this._t("photo_button"))}</button>`;
+    return `<button class="primary with-icon record-only" data-action="photo"><ha-icon icon="mdi:image-plus"></ha-icon>${esc(this._t("photo_button"))}</button>`;
   }
 
   /* photo upload: several photos, EXIF date, overview before saving */
@@ -1574,33 +1631,187 @@ class EnergyTrackerPanel extends HTMLElement {
     return blob;
   }
 
-  async _startPhotoBatch(files) {
-    if (this._batch?.busy) return;
-    this._closeBatch();
+  /* selection of photos before the recognition */
+
+  /** Small preview (about 240 px) from the already downscaled image. */
+  async _thumbnail(blob) {
+    const bitmap = await createImageBitmap(blob);
+    const scale = Math.min(1, 240 / Math.min(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
+    const small = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+    return small ? URL.createObjectURL(small) : null;
+  }
+
+  /**
+   * Capture date (EXIF from the original, else file date) and a downscaled
+   * copy; the original file is not kept.
+   */
+  async _preparePhoto(file) {
+    const item = { key: fileKey(file), name: file.name, lastModified: file.lastModified || 0 };
+    let exif = null;
+    try {
+      exif = exifDate(await file.slice(0, 256 * 1024).arrayBuffer());
+    } catch (e) {
+      exif = null;
+    }
+    const date = photoDate({ exif, lastModified: file.lastModified || null, today: this._data.today });
+    item.date = date.date;
+    item.date_source = date.source;
+    try {
+      item.blob = await this._prepareImage(file);
+      item.url = URL.createObjectURL(item.blob);
+      item.thumb = (await this._thumbnail(item.blob).catch(() => null)) || item.url;
+    } catch (e) {
+      item.error = this._t("photo_unsupported", { name: file.name });
+    }
+    return item;
+  }
+
+  _releaseItem(item, keepUrl = false) {
+    if (item.thumb && item.thumb !== item.url) URL.revokeObjectURL(item.thumb);
+    if (item.url && !keepUrl) URL.revokeObjectURL(item.url);
+    item.thumb = null;
+    if (!keepUrl) {
+      item.url = null;
+      item.blob = null;
+    }
+  }
+
+  /** Add picked files to the selection (opened on the first pick); the same file only once. */
+  async _addPhotos(files) {
+    if (this._batch) return;
+    if (!this._selection) this._selection = { ...createSelection(), pending: 0, viewing: null };
+    const sel = this._selection;
+    const keys = new Set();
+    const fresh = files.filter((file) => {
+      const key = fileKey(file);
+      if (isSelected(sel, key) || keys.has(key)) return false;
+      keys.add(key);
+      return true;
+    });
+    const duplicates = files.length - fresh.length;
+    sel.pending += fresh.length;
+    this._renderBatch();
+    if (duplicates) this._toast(this._t("selection_duplicates", { n: duplicates }));
+    for (const file of fresh) {
+      const item = await this._preparePhoto(file);
+      if (this._selection !== sel) {
+        this._releaseItem(item); // cancelled meanwhile
+        return;
+      }
+      sel.pending -= 1;
+      const result = addToSelection(sel, [item]);
+      if (!result.added.length) this._releaseItem(item);
+      sel.items = result.selection.items;
+      this._renderBatch();
+    }
+  }
+
+  _removeFromSelection(key) {
+    const sel = this._selection;
+    if (!sel) return;
+    const { selection, removed } = removeFromSelection(sel, key);
+    if (removed) this._releaseItem(removed);
+    sel.items = selection.items;
+    if (sel.viewing === key) sel.viewing = null;
+    this._renderBatch();
+  }
+
+  _cancelSelection(force = false) {
+    const sel = this._selection;
+    if (!sel) return;
+    if (!force && needsSelectionCancelConfirmation(sel) && !confirm(this._t("selection_cancel_question", { n: sel.items.length }))) return;
+    for (const item of sel.items) this._releaseItem(item);
+    this._selection = null;
+    this._zoom = null;
+    this._renderBatch();
+  }
+
+  _selectionHtml() {
+    const sel = this._selection;
+    const n = sel.items.length;
+    if (sel.viewing) {
+      const item = sel.items.find((i) => i.key === sel.viewing);
+      if (item) {
+        return `<div class="review-head"><div class="grow"><div class="card-title">${esc(this._date(item.date))}</div>
+            <div class="muted small">${esc(item.name)}${item.date_source !== "exif" ? ` · ${esc(this._t(`date_from_${item.date_source}`))}` : ""}</div></div>
+            <button type="button" class="icon" data-action="selection-back" title="${esc(this._t("selection_back"))}"><ha-icon icon="mdi:close"></ha-icon></button></div>
+          <div class="zoom-box" title="${esc(this._t("zoom_hint"))}"><img class="zoom-img" src="${item.url}" alt="${esc(item.name)}" draggable="false">
+            <div class="zoom-tools">
+              <button type="button" class="zoom-button" data-zoom="in" title="${esc(this._t("zoom_in"))}"><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button>
+              <button type="button" class="zoom-button" data-zoom="out" title="${esc(this._t("zoom_out"))}"><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button>
+              <button type="button" class="zoom-button" data-zoom="fit" title="${esc(this._t("zoom_fit"))}"><ha-icon icon="mdi:fit-to-screen-outline"></ha-icon></button>
+            </div></div>
+          <div class="buttons end">
+            <button type="button" class="flat" data-action="selection-remove" data-key="${esc(item.key)}">${esc(this._t("selection_remove"))}</button>
+            <button type="button" class="primary" data-action="selection-back">${esc(this._t("selection_back"))}</button></div>`;
+      }
+      sel.viewing = null;
+    }
+    const tiles = sel.items
+      .map((item) => {
+        const label = `${item.name} · ${this._date(item.date)}`;
+        const image = item.thumb
+          ? `<button type="button" class="tile-img" data-action="selection-view" data-key="${esc(item.key)}" title="${esc(this._t("selection_open"))}" aria-label="${esc(label)}"><img src="${item.thumb}" alt="" loading="lazy"></button>`
+          : `<div class="tile-img tile-error" title="${esc(item.error || "")}"><ha-icon icon="mdi:image-broken-variant"></ha-icon><span>${esc(this._t("photo_unreadable"))}</span></div>`;
+        return `<div class="photo-tile">${image}
+          <button type="button" class="tile-remove" data-action="selection-remove" data-key="${esc(item.key)}" title="${esc(this._t("selection_remove"))}" aria-label="${esc(this._t("selection_remove"))}: ${esc(label)}"><span aria-hidden="true">✕</span></button>
+          <div class="tile-date">${esc(this._date(item.date))}${item.date_source !== "exif" ? ` <span class="muted" title="${esc(this._t(`date_from_${item.date_source}`))}">*</span>` : ""}</div></div>`;
+      })
+      .join("");
+    const pending = Array.from({ length: sel.pending }, () => `<div class="photo-tile"><div class="tile-img tile-loading"><div class="spinner"></div></div><div class="tile-date">&nbsp;</div></div>`).join("");
+    const ready = canEvaluate(sel) && !sel.pending;
+    return `<div class="review-head"><div class="grow"><div class="card-title">${esc(this._t("selection_title", { n }))}</div></div>
+        <button type="button" class="icon" data-action="selection-cancel" title="${esc(this._t("cancel"))}"><ha-icon icon="mdi:close"></ha-icon></button></div>
+      ${n || sel.pending ? `<div class="photo-grid">${tiles}${pending}</div><div class="muted small">${esc(this._t("selection_sorted"))}</div>` : `<div class="empty">${esc(this._t("selection_empty"))}</div>`}
+      <div class="buttons selection-buttons">
+        <button type="button" class="flat" data-action="selection-more">${esc(this._t("selection_more"))}</button>
+        <span class="grow"></span>
+        <button type="button" class="flat" data-action="selection-cancel">${esc(this._t("cancel"))}</button>
+        <button type="button" class="primary" data-action="selection-evaluate" ${ready ? "" : "disabled"}>${esc(this._t("selection_evaluate", { n }))}</button></div>`;
+  }
+
+  /** "Jetzt auswerten": recognition of the selected photos, then the step-by-step review. */
+  async _startPhotoBatch() {
+    const sel = this._selection;
+    if (this._batch?.busy || !sel || !canEvaluate(sel) || sel.pending) return;
     const today = this._data.today;
     const batch = {
       busy: true,
       done: 0,
-      total: files.length,
-      rows: files.map((file, index) => ({
-        index,
-        name: file.name,
-        status: "pending",
-        meter_id: "",
-        date: today,
-        value: "",
-        reset: false,
-        existing: "skip",
-      })),
+      total: sel.items.length,
+      rows: sel.items.map((item, index) => {
+        this._releaseItem(item, true); // the small preview is no longer needed
+        return {
+          index,
+          name: item.name,
+          status: item.error ? "unsupported" : "pending",
+          message: item.error || "",
+          blob: item.blob || null,
+          thumb: item.url || null,
+          date: item.date || today,
+          date_source: item.date_source,
+          meter_id: "",
+          value: "",
+          reset: false,
+          existing: "skip",
+        };
+      }),
     };
+    this._selection = null;
     this._batch = batch;
     this._zoom = null;
     this._renderBatch();
     // one photo after the other, one request per photo
-    for (let i = 0; i < files.length; i++) {
+    for (let i = 0; i < batch.rows.length; i++) {
       if (this._batch !== batch) return; // cancelled
       const row = batch.rows[i];
-      await this._processPhoto(files[i], row);
+      if (row.status === "pending") await this._recognizePhoto(row);
+      row.blob = null;
       if (this._batch !== batch) {
         // cancelled while this photo was being analysed
         if (row.photo_id) this._ws("photo/discard", { photo_id: row.photo_id }).catch(() => {});
@@ -1616,32 +1827,11 @@ class EnergyTrackerPanel extends HTMLElement {
     this._renderBatch();
   }
 
-  async _processPhoto(file, row) {
-    // 1. capture date from EXIF, read from the original (the canvas drops EXIF)
-    let exif = null;
-    try {
-      exif = exifDate(await file.slice(0, 256 * 1024).arrayBuffer());
-    } catch (e) {
-      exif = null;
-    }
-    const date = photoDate({ exif, lastModified: file.lastModified || null, today: this._data.today });
-    row.date = date.date;
-    row.date_source = date.source;
-    // 2. downscale
-    let blob;
-    try {
-      blob = await this._prepareImage(file);
-    } catch (e) {
-      row.status = "unsupported";
-      row.message = this._t("photo_unsupported", { name: file.name });
-      return;
-    }
-    row.thumb = URL.createObjectURL(blob);
-    // 3. recognition (AI task)
+  async _recognizePhoto(row) {
     try {
       const resp = await this._hass.fetchWithAuth(`/api/${DOMAIN}/recognize`, {
         method: "POST",
-        body: blob,
+        body: row.blob,
         headers: { "Content-Type": "image/jpeg" },
       });
       const body = await resp.json().catch(() => ({}));
@@ -1698,6 +1888,12 @@ class EnergyTrackerPanel extends HTMLElement {
     const host = this.shadowRoot?.querySelector(".modal-host");
     if (!host) return;
     const batch = this._batch;
+    if (!batch && this._selection) {
+      host.innerHTML = `<div class="modal-backdrop review"><div class="modal card review-modal selection-modal">${this._selectionHtml()}</div></div>`;
+      const box = host.querySelector(".zoom-box");
+      if (box) this._setupZoom(box, `sel:${this._selection.viewing}`);
+      return;
+    }
     if (!batch) {
       if (!this._photo) host.innerHTML = "";
       return;
@@ -1796,7 +1992,10 @@ class EnergyTrackerPanel extends HTMLElement {
     }
     const hints = this._batchHints()[index];
     for (const hint of hints) {
-      if (hint.code === "exists") {
+      if (hint.code === "exists" && !this._isAdmin) {
+        // only admins may replace an existing reading
+        notes.push(`<div class="warn-text">${esc(this._hintText(hint, row))} – ${esc(this._t("exists_admin_only"))}</div>`);
+      } else if (hint.code === "exists") {
         notes.push(`<div class="exists-choice"><span>${esc(this._hintText(hint, row))}:</span>
           ${["skip", "replace"].map((v) => `<label class="check"><input type="radio" name="existing-${index}" data-bind="batch" data-idx="${index}" data-field="existing" value="${v}" ${row.existing === v ? "checked" : ""}> ${esc(this._t(`existing_${v}`))}</label>`).join("")}</div>`);
       } else {
@@ -2453,7 +2652,7 @@ class EnergyTrackerPanel extends HTMLElement {
         <div><div class="muted">${esc(this._t("last_reading"))}</div>
           <div class="big">${last ? `${this._num(last.value, 2)} ${u}` : esc(this._t("none_yet"))}</div>
           ${last ? `<div class="muted">${this._date(last.date)}</div>` : ""}</div>
-        <button class="primary admin-only" data-action="quick-reading" data-meter="${m.id}">${esc(this._t("add_reading"))}</button>
+        <button class="primary record-only" data-action="quick-reading" data-meter="${m.id}">${esc(this._t("add_reading"))}</button>
       </div>
       <div class="figures">
         ${this._figure(this._t("this_month"), `${this._auto(ov.month_to_date.total)} ${u}`,
@@ -2723,7 +2922,7 @@ class EnergyTrackerPanel extends HTMLElement {
     const editing = s.editReading ? readings.find((r) => r.id === s.editReading) : null;
     const u = esc(meter.unit);
     let html = `<div class="card controls">${this._meterSelect()}${this._photoButton()}</div>
-      <div class="card admin-only"><div class="card-title">${esc(editing ? this._t("edit") : this._t("add_reading"))}</div>
+      <div class="card ${editing ? "admin-only" : "record-only"}"><div class="card-title">${esc(editing ? this._t("edit") : this._t("add_reading"))}</div>
       <form data-form="reading" class="form-row">
         <label class="field"><span>${esc(this._t("date"))}</span><input type="date" name="date" required value="${esc(editing?.date || this._data.today)}"></label>
         <label class="field"><span>${esc(this._t("value"))} (${u})</span><input type="text" name="value" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)*" autocomplete="off" required value="${editing ? esc(editing.value) : ""}" autofocus></label>
@@ -2751,7 +2950,7 @@ class EnergyTrackerPanel extends HTMLElement {
         }
         rows.push(`<tr class="${r.id === s.editReading ? "editing" : ""}"><td>${this._date(r.date)}</td>
           <td class="num"><strong>${this._num(r.value, 2)}</strong> ${r.reset ? `<span class="badge q-low">${esc(this._t("replaced_short"))}</span>` : ""}${r.source === "bill" ? ` <span class="badge source-bill" title="${esc(r.note || "")}">${esc(this._t("from_bill"))}</span>` : ""}</td>
-          <td class="num">${since}</td><td>${esc(r.note || "")}</td>
+          <td class="num">${since}</td><td>${esc(r.note || "")}${r.created_by ? `<div class="muted small">${esc(this._t("recorded_by", { name: this._userName(r.created_by) }))}</div>` : ""}</td>
           <td class="actions">${r.photo ? `<button class="icon" data-action="view-photo" data-id="${r.id}" title="${esc(this._t("view_photo"))}"><ha-icon icon="mdi:image"></ha-icon></button>` : ""}<button class="icon admin-only" data-action="edit-reading" data-id="${r.id}" title="${esc(this._t("edit"))}"><ha-icon icon="mdi:pencil"></ha-icon></button>
           <button class="icon admin-only" data-action="delete-reading" data-id="${r.id}" title="${esc(this._t("delete"))}"><ha-icon icon="mdi:delete"></ha-icon></button></td></tr>`);
       }
@@ -3694,6 +3893,27 @@ class EnergyTrackerPanel extends HTMLElement {
       case "photo-close":
         this._closePhoto();
         break;
+      case "selection-more":
+        this.shadowRoot.querySelector(".photo-input").click();
+        break;
+      case "selection-remove":
+        this._removeFromSelection(el.dataset.key);
+        break;
+      case "selection-view":
+        this._selection.viewing = el.dataset.key;
+        this._zoom = null;
+        this._renderBatch();
+        break;
+      case "selection-back":
+        this._selection.viewing = null;
+        this._renderBatch();
+        break;
+      case "selection-cancel":
+        this._cancelSelection();
+        break;
+      case "selection-evaluate":
+        await this._startPhotoBatch();
+        break;
       case "batch-close":
         this._closeBatch();
         break;
@@ -4427,6 +4647,21 @@ const STYLE = `
   tr.editing td { background:var(--secondary-background-color); }
   details summary { cursor:pointer; font-weight:500; }
   .readonly .admin-only { display:none !important; }
+  .no-record .record-only { display:none !important; }
+  .photo-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:10px; margin:8px 0; max-height:60vh; overflow-y:auto; }
+  .photo-tile { position:relative; min-width:0; }
+  .photo-tile .tile-img { display:flex; align-items:center; justify-content:center; flex-direction:column; gap:4px; width:100%; aspect-ratio:1 / 1; padding:0; border:none;
+    border-radius:8px; overflow:hidden; background:var(--secondary-background-color); cursor:pointer; color:var(--secondary-text-color); font-size:12px; }
+  .photo-tile .tile-img img { width:100%; height:100%; object-fit:cover; display:block; }
+  .photo-tile .tile-error, .photo-tile .tile-loading { cursor:default; }
+  .photo-tile .tile-remove { position:absolute; top:0; right:0; z-index:1; width:44px; height:44px; border:none; background:none; cursor:pointer;
+    padding:4px 4px 0 0; display:flex; align-items:flex-start; justify-content:flex-end; }
+  .photo-tile .tile-remove span { display:flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:50%;
+    background:rgba(0,0,0,.65); color:#fff; font-size:15px; line-height:1; }
+  .photo-tile .tile-date { font-size:12px; text-align:center; margin-top:4px; color:var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .selection-buttons { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .selection-buttons .grow { flex:1 1 auto; }
+  @media (max-width: 480px) { .photo-grid { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; } }
   .modal.card.review-modal { width:min(100%, 1180px); padding:12px 16px 0; }
   .review-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
   .review-head .card-title { margin:0; overflow-wrap:anywhere; }

@@ -15,12 +15,16 @@
           "reminder_days": "Tage ohne Ablesung bis zur Erinnerung",
           "reminder_repeat_days": "Erinnerung wiederholen alle X Tage",
           "reminder_time": "Uhrzeit der täglichen Prüfung",
-          "notify_target": "Push-Nachricht an (optional)"
+          "notify_target": "Push-Nachricht an (optional)",
+          "reading_permission": "Wer darf Zählerstände erfassen?",
+          "reading_users": "Ausgewählte Benutzer"
         },
         "data_description": {
           "ai_task_entity": "Liest Zählernummer und Zählerstand aus einem Foto. Leer = bevorzugte AI-Task-Entität von Home Assistant.",
           "reminder_enabled": "Zeigt einen Hinweis für alle Zähler, deren letzte Ablesung älter als die eingestellte Anzahl Tage ist.",
-          "notify_target": "Zum Beispiel die Home-Assistant-App auf dem Handy. Die Nachricht öffnet das Energy-Tracker-Panel."
+          "notify_target": "Zum Beispiel die Home-Assistant-App auf dem Handy. Die Nachricht öffnet das Energy-Tracker-Panel.",
+          "reading_permission": "Nur neue Ablesungen (manuell oder per Foto). Bearbeiten, Löschen, Zähler, Verträge und Abrechnungen bleiben Administratoren vorbehalten. Administratoren dürfen immer.",
+          "reading_users": "Gilt nur bei „Ausgewählte Benutzer“."
         }
       }
     }
@@ -37,12 +41,16 @@
           "reminder_days": "Tage ohne Ablesung bis zur Erinnerung",
           "reminder_repeat_days": "Erinnerung wiederholen alle X Tage",
           "reminder_time": "Uhrzeit der täglichen Prüfung",
-          "notify_target": "Push-Nachricht an (optional)"
+          "notify_target": "Push-Nachricht an (optional)",
+          "reading_permission": "Wer darf Zählerstände erfassen?",
+          "reading_users": "Ausgewählte Benutzer"
         },
         "data_description": {
           "ai_task_entity": "Liest Zählernummer und Zählerstand aus einem Foto. Leer = bevorzugte AI-Task-Entität von Home Assistant.",
           "reminder_enabled": "Zeigt einen Hinweis für alle Zähler, deren letzte Ablesung älter als die eingestellte Anzahl Tage ist.",
-          "notify_target": "Zum Beispiel die Home-Assistant-App auf dem Handy. Die Nachricht öffnet das Energy-Tracker-Panel."
+          "notify_target": "Zum Beispiel die Home-Assistant-App auf dem Handy. Die Nachricht öffnet das Energy-Tracker-Panel.",
+          "reading_permission": "Nur neue Ablesungen (manuell oder per Foto). Bearbeiten, Löschen, Zähler, Verträge und Abrechnungen bleiben Administratoren vorbehalten. Administratoren dürfen immer.",
+          "reading_users": "Gilt nur bei „Ausgewählte Benutzer“."
         }
       }
     }
@@ -119,6 +127,15 @@
           "name": "Notiz",
           "description": "Optionale Notiz."
         }
+      }
+    }
+  },
+  "selector": {
+    "reading_permission": {
+      "options": {
+        "admins": "Nur Administratoren",
+        "all": "Alle angemeldeten Benutzer",
+        "selected": "Ausgewählte Benutzer"
       }
     }
   }
